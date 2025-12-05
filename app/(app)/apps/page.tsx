@@ -1,0 +1,1029 @@
+"use client"
+
+import type React from "react"
+
+import { useEffect, useState } from "react"
+import { createBrowserClient } from "@/lib/supabase/client"
+import { useToast } from "@/hooks/use-toast"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Badge } from "@/components/ui/badge"
+import { Trash2, Plus, Edit2, Check, X, Smartphone, Star, Upload, Link2 } from "lucide-react"
+import { Switch } from "@/components/ui/switch"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
+import { Separator } from "@/components/ui/separator"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
+
+type App = {
+  id: string
+  app_name: string
+  category: string | null
+  icon_url: string | null
+  package_name: string | null
+  is_default_tracking: boolean
+  is_active: boolean
+  created_at: string
+}
+
+type BulkAppInput = {
+  app_name: string
+  package_name: string
+  category: string
+  icon_url: string
+  is_default_tracking: boolean
+  icon_file?: File | null
+}
+
+export default function AppsPage() {
+  const [apps, setApps] = useState<App[]>([])
+  const [loading, setLoading] = useState(true)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [showAddForm, setShowAddForm] = useState(false)
+  const [showBulkAdd, setShowBulkAdd] = useState(false)
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
+  const [appToDelete, setAppToDelete] = useState<App | null>(null)
+
+  const [uploadingIcon, setUploadingIcon] = useState(false)
+  const [iconFile, setIconFile] = useState<File | null>(null)
+  const [iconPreview, setIconPreview] = useState<string | null>(null)
+  const [editIconFile, setEditIconFile] = useState<File | null>(null)
+  const [editIconPreview, setEditIconPreview] = useState<string | null>(null)
+
+  const [bulkIconPreviews, setBulkIconPreviews] = useState<{ [key: number]: string | null }>({})
+
+  const [newApp, setNewApp] = useState({
+    app_name: "",
+    package_name: "",
+    category: "other",
+    icon_url: "",
+    is_default_tracking: false,
+  })
+
+  const [editData, setEditData] = useState({
+    app_name: "",
+    package_name: "",
+    category: "other",
+    icon_url: "",
+    is_default_tracking: false,
+  })
+
+  const [bulkApps, setBulkApps] = useState<BulkAppInput[]>([
+    { app_name: "", package_name: "", category: "other", icon_url: "", is_default_tracking: false },
+  ])
+
+  const { toast } = useToast()
+  const supabase = createBrowserClient()
+
+  useEffect(() => {
+    fetchApps()
+  }, [])
+
+  async function fetchApps() {
+    try {
+      setLoading(true)
+      const {
+        data: { user },
+      } = await supabase.auth.getUser()
+      if (!user) return
+
+      const { data, error } = await supabase
+        .from("android_tracked_apps")
+        .select("*")
+        .eq("user_id", user.id)
+        .order("is_default_tracking", { ascending: false })
+        .order("app_name", { ascending: true })
+
+      if (error) throw error
+      setApps(data || [])
+    } catch (error) {
+      console.error("Error fetching apps:", error)
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: "Failed to load tracked apps",
+      })
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function uploadIconFile(file: File): Promise<string | null> {
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser()
+      if (!user) throw new Error("Not authenticated")
+
+      const fileExt = file.name.split(".").pop()
+      const fileName = `${user.id}/${Date.now()}.${fileExt}`
+
+      const { error: uploadError } = await supabase.storage.from("app-icons").upload(fileName, file, {
+        cacheControl: "3600",
+        upsert: false,
+      })
+
+      if (uploadError) throw uploadError
+
+      const {
+        data: { publicUrl },
+      } = supabase.storage.from("app-icons").getPublicUrl(fileName)
+
+      return publicUrl
+    } catch (error) {
+      console.error("Error uploading icon:", error)
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: "Failed to upload icon",
+      })
+      return null
+    }
+  }
+
+  async function deleteOldIcon(iconUrl: string) {
+    try {
+      if (!iconUrl || !iconUrl.includes("app-icons")) return
+
+      const path = iconUrl.split("app-icons/")[1]
+      if (!path) return
+
+      await supabase.storage.from("app-icons").remove([path])
+    } catch (error) {
+      console.error("Error deleting old icon:", error)
+    }
+  }
+
+  async function addApp() {
+    if (!newApp.app_name.trim()) {
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: "App name is required",
+      })
+      return
+    }
+
+    try {
+      setUploadingIcon(true)
+      const {
+        data: { user },
+      } = await supabase.auth.getUser()
+      if (!user) return
+
+      let finalIconUrl = newApp.icon_url.trim() || null
+
+      // If user uploaded a file, upload it and use that URL
+      if (iconFile) {
+        const uploadedUrl = await uploadIconFile(iconFile)
+        if (uploadedUrl) {
+          finalIconUrl = uploadedUrl
+        }
+      }
+
+      const { error } = await supabase.from("android_tracked_apps").insert({
+        user_id: user.id,
+        app_name: newApp.app_name.trim(),
+        package_name: newApp.package_name.trim() || null,
+        category: newApp.category,
+        icon_url: finalIconUrl,
+        is_active: true,
+        is_default_tracking: newApp.is_default_tracking,
+      })
+
+      if (error) throw error
+
+      toast({
+        title: "Success",
+        description: "App added successfully",
+      })
+
+      setNewApp({ app_name: "", package_name: "", category: "other", icon_url: "", is_default_tracking: false })
+      setIconFile(null)
+      setIconPreview(null)
+      setShowAddForm(false)
+      fetchApps()
+    } catch (error: any) {
+      console.error("Error adding app:", error)
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: error.message.includes("duplicate") ? "App already exists" : "Failed to add app",
+      })
+    } finally {
+      setUploadingIcon(false)
+    }
+  }
+
+  async function addBulkApps() {
+    const validApps = bulkApps.filter((app) => app.app_name.trim())
+
+    if (validApps.length === 0) {
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: "At least one app name is required",
+      })
+      return
+    }
+
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser()
+      if (!user) return
+
+      const appsToInsert = await Promise.all(
+        validApps.map(async (app, index) => {
+          let iconUrl = app.icon_url.trim() || null
+
+          // If file upload is provided, upload it
+          if (app.icon_file) {
+            const fileExt = app.icon_file.name.split(".").pop()
+            // Use timestamp + index + random string to ensure uniqueness
+            const uniqueId = `${Date.now()}-${index}-${Math.random().toString(36).substring(7)}`
+            const fileName = `${user.id}/${uniqueId}.${fileExt}`
+
+            const { error: uploadError, data } = await supabase.storage
+              .from("app-icons")
+              .upload(fileName, app.icon_file)
+
+            if (uploadError) {
+              console.error("Error uploading icon:", uploadError)
+            } else {
+              const {
+                data: { publicUrl },
+              } = supabase.storage.from("app-icons").getPublicUrl(fileName)
+              iconUrl = publicUrl
+            }
+          }
+
+          return {
+            user_id: user.id,
+            app_name: app.app_name.trim(),
+            package_name: app.package_name.trim() || null,
+            category: app.category,
+            icon_url: iconUrl,
+            is_active: true,
+            is_default_tracking: app.is_default_tracking,
+          }
+        }),
+      )
+
+      const { error } = await supabase.from("android_tracked_apps").insert(appsToInsert)
+
+      if (error) throw error
+
+      toast({
+        title: "Success",
+        description: `${validApps.length} app(s) added successfully`,
+      })
+
+      setBulkApps([{ app_name: "", package_name: "", category: "other", icon_url: "", is_default_tracking: false }])
+      setBulkIconPreviews({})
+      setShowBulkAdd(false)
+      fetchApps()
+    } catch (error) {
+      console.error("Error adding apps:", error)
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: "Failed to add apps",
+      })
+    }
+  }
+
+  async function updateApp(id: string) {
+    try {
+      setUploadingIcon(true)
+      let finalIconUrl = editData.icon_url.trim() || null
+
+      // If user uploaded a new file, upload it
+      if (editIconFile) {
+        const uploadedUrl = await uploadIconFile(editIconFile)
+        if (uploadedUrl) {
+          // Delete old icon if it was stored in our storage
+          const oldApp = apps.find((app) => app.id === id)
+          if (oldApp?.icon_url) {
+            await deleteOldIcon(oldApp.icon_url)
+          }
+          finalIconUrl = uploadedUrl
+        }
+      }
+
+      const { error } = await supabase
+        .from("android_tracked_apps")
+        .update({
+          app_name: editData.app_name.trim(),
+          package_name: editData.package_name.trim() || null,
+          category: editData.category,
+          icon_url: finalIconUrl,
+          is_default_tracking: editData.is_default_tracking,
+        })
+        .eq("id", id)
+
+      if (error) throw error
+
+      toast({
+        title: "Success",
+        description: "App updated successfully",
+      })
+
+      setEditingId(null)
+      setEditIconFile(null)
+      setEditIconPreview(null)
+      fetchApps()
+    } catch (error) {
+      console.error("Error updating app:", error)
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: "Failed to update app",
+      })
+    } finally {
+      setUploadingIcon(false)
+    }
+  }
+
+  async function toggleActive(id: string, currentStatus: boolean) {
+    try {
+      const { error } = await supabase.from("android_tracked_apps").update({ is_active: !currentStatus }).eq("id", id)
+
+      if (error) throw error
+
+      toast({
+        title: "Success",
+        description: currentStatus ? "App deactivated" : "App activated",
+      })
+
+      fetchApps()
+    } catch (error) {
+      console.error("Error toggling app status:", error)
+      toast({
+        title: "Error",
+        description: error instanceof Error ? error.message : "Failed to update app status",
+        variant: "destructive",
+      })
+    }
+  }
+
+  function confirmDelete(app: App) {
+    setAppToDelete(app)
+    setDeleteDialogOpen(true)
+  }
+
+  async function deleteApp() {
+    if (!appToDelete) return
+
+    try {
+      // Delete icon from storage if it exists
+      if (appToDelete.icon_url) {
+        await deleteOldIcon(appToDelete.icon_url)
+      }
+
+      const { error } = await supabase.from("android_tracked_apps").delete().eq("id", appToDelete.id)
+
+      if (error) throw error
+
+      toast({
+        title: "Success",
+        description: "App deleted successfully",
+      })
+
+      setDeleteDialogOpen(false)
+      setAppToDelete(null)
+      fetchApps()
+    } catch (error) {
+      console.error("Error deleting app:", error)
+      toast({
+        title: "Error",
+        description: error instanceof Error ? error.message : "Failed to delete app",
+        variant: "destructive",
+      })
+    }
+  }
+
+  function startEdit(app: App) {
+    setEditingId(app.id)
+    setEditData({
+      app_name: app.app_name,
+      package_name: app.package_name || "",
+      category: app.category || "other",
+      icon_url: app.icon_url || "",
+      is_default_tracking: app.is_default_tracking,
+    })
+    setEditIconPreview(app.icon_url)
+  }
+
+  function addBulkRow() {
+    setBulkApps([
+      ...bulkApps,
+      { app_name: "", package_name: "", category: "other", icon_url: "", is_default_tracking: false },
+    ])
+  }
+
+  function removeBulkRow(index: number) {
+    setBulkApps(bulkApps.filter((_, i) => i !== index))
+    const newPreviews = { ...bulkIconPreviews }
+    delete newPreviews[index]
+    setBulkIconPreviews(newPreviews)
+  }
+
+  function updateBulkRow(index: number, field: keyof BulkAppInput, value: string | boolean) {
+    const updated = [...bulkApps]
+    updated[index] = { ...updated[index], [field]: value }
+    setBulkApps(updated)
+  }
+
+  function handleIconFileChange(e: React.ChangeEvent<HTMLInputElement>, isEdit = false) {
+    const file = e.target.files?.[0]
+    if (!file) return
+
+    // Validate file type
+    const validTypes = ["image/png", "image/jpg", "image/jpeg", "image/webp", "image/x-icon"]
+    if (!validTypes.includes(file.type)) {
+      toast({
+        variant: "destructive",
+        title: "Invalid file type",
+        description: "Please upload a PNG, JPG, JPEG, WEBP, or ICO file",
+      })
+      return
+    }
+
+    // Validate file size (max 2MB)
+    if (file.size > 2 * 1024 * 1024) {
+      toast({
+        variant: "destructive",
+        title: "File too large",
+        description: "Icon file must be less than 2MB",
+      })
+      return
+    }
+
+    if (isEdit) {
+      setEditIconFile(file)
+      setEditIconPreview(URL.createObjectURL(file))
+      setEditData({ ...editData, icon_url: "" }) // Clear URL when file is selected
+    } else {
+      setIconFile(file)
+      setIconPreview(URL.createObjectURL(file))
+      setNewApp({ ...newApp, icon_url: "" }) // Clear URL when file is selected
+    }
+  }
+
+  function clearIconSelection(isEdit = false) {
+    if (isEdit) {
+      setEditIconFile(null)
+      setEditIconPreview(null)
+    } else {
+      setIconFile(null)
+      setIconPreview(null)
+    }
+  }
+
+  function handleBulkIconFile(index: number, file: File | null) {
+    if (file) {
+      // Validate file
+      const validTypes = ["image/png", "image/jpeg", "image/jpg", "image/webp", "image/x-icon"]
+      if (!validTypes.includes(file.type)) {
+        toast({
+          variant: "destructive",
+          title: "Invalid file type",
+          description: "Please upload PNG, JPG, JPEG, WEBP, or ICO files only",
+        })
+        return
+      }
+
+      if (file.size > 2 * 1024 * 1024) {
+        toast({
+          variant: "destructive",
+          title: "File too large",
+          description: "Please upload files smaller than 2MB",
+        })
+        return
+      }
+
+      // Create preview
+      const reader = new FileReader()
+      reader.onloadend = () => {
+        setBulkIconPreviews((prev) => ({ ...prev, [index]: reader.result as string }))
+      }
+      reader.readAsDataURL(file)
+
+      // Update the bulk app with file
+      const updated = [...bulkApps]
+      updated[index] = { ...updated[index], icon_file: file, icon_url: "" }
+      setBulkApps(updated)
+    } else {
+      setBulkIconPreviews((prev) => {
+        const newPreviews = { ...prev }
+        delete newPreviews[index]
+        return newPreviews
+      })
+      const updated = [...bulkApps]
+      updated[index] = { ...updated[index], icon_file: null }
+      setBulkApps(updated)
+    }
+  }
+
+  return (
+    <div className="container mx-auto max-w-6xl p-4 md:p-6 space-y-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight">App Management</h1>
+          <p className="text-muted-foreground">Manage your tracked Android apps</p>
+        </div>
+        <div className="flex gap-2">
+          <Button onClick={() => setShowAddForm(!showAddForm)} variant={showAddForm ? "secondary" : "default"}>
+            <Plus className="mr-2 h-4 w-4" />
+            Add App
+          </Button>
+          <Button onClick={() => setShowBulkAdd(!showBulkAdd)} variant={showBulkAdd ? "secondary" : "outline"}>
+            <Plus className="mr-2 h-4 w-4" />
+            Bulk Add
+          </Button>
+        </div>
+      </div>
+
+      {/* Single App Add Form */}
+      {showAddForm && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Add New App</CardTitle>
+            <CardDescription>Add an app to your tracking list</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label htmlFor="new-app-name">
+                  App Name <span className="text-red-500">*</span>
+                </Label>
+                <Input
+                  id="new-app-name"
+                  placeholder="Chrome, YouTube, WhatsApp..."
+                  value={newApp.app_name}
+                  onChange={(e) => setNewApp({ ...newApp, app_name: e.target.value })}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="new-package-name">Package Name</Label>
+                <Input
+                  id="new-package-name"
+                  placeholder="com.android.chrome"
+                  value={newApp.package_name}
+                  onChange={(e) => setNewApp({ ...newApp, package_name: e.target.value })}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="new-category">Category</Label>
+                <Select value={newApp.category} onValueChange={(value) => setNewApp({ ...newApp, category: value })}>
+                  <SelectTrigger id="new-category">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="social">Social</SelectItem>
+                    <SelectItem value="productivity">Productivity</SelectItem>
+                    <SelectItem value="entertainment">Entertainment</SelectItem>
+                    <SelectItem value="education">Education</SelectItem>
+                    <SelectItem value="shopping">Shopping</SelectItem>
+                    <SelectItem value="news">News</SelectItem>
+                    <SelectItem value="health">Health & Fitness</SelectItem>
+                    <SelectItem value="gaming">Gaming</SelectItem>
+                    <SelectItem value="communication">Communication</SelectItem>
+                    <SelectItem value="other">Other</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-2 md:col-span-2">
+                <Label>App Icon</Label>
+                <Tabs defaultValue="url" className="w-full">
+                  <TabsList className="grid w-full grid-cols-2">
+                    <TabsTrigger value="url" onClick={() => clearIconSelection()}>
+                      <Link2 className="mr-2 h-4 w-4" />
+                      URL
+                    </TabsTrigger>
+                    <TabsTrigger value="upload" onClick={() => setNewApp({ ...newApp, icon_url: "" })}>
+                      <Upload className="mr-2 h-4 w-4" />
+                      Upload
+                    </TabsTrigger>
+                  </TabsList>
+                  <TabsContent value="url" className="space-y-2">
+                    <Input
+                      type="url"
+                      placeholder="https://example.com/icon.png"
+                      value={newApp.icon_url}
+                      onChange={(e) => setNewApp({ ...newApp, icon_url: e.target.value })}
+                      disabled={!!iconFile}
+                    />
+                    <p className="text-xs text-muted-foreground">Paste a URL to an icon image</p>
+                  </TabsContent>
+                  <TabsContent value="upload" className="space-y-2">
+                    <div className="flex items-center gap-2">
+                      <Input
+                        type="file"
+                        accept="image/png,image/jpg,image/jpeg,image/webp,image/x-icon"
+                        onChange={(e) => handleIconFileChange(e)}
+                        disabled={!!newApp.icon_url}
+                      />
+                      {iconFile && (
+                        <Button size="sm" variant="ghost" onClick={() => clearIconSelection()}>
+                          <X className="h-4 w-4" />
+                        </Button>
+                      )}
+                    </div>
+                    {iconPreview && (
+                      <div className="flex items-center gap-2">
+                        <img
+                          src={iconPreview || "/placeholder.svg"}
+                          alt="Icon preview"
+                          className="w-10 h-10 rounded border"
+                        />
+                        <span className="text-sm text-muted-foreground">{iconFile?.name}</span>
+                      </div>
+                    )}
+                    <p className="text-xs text-muted-foreground">Upload PNG, JPG, WEBP, or ICO (max 2MB)</p>
+                  </TabsContent>
+                </Tabs>
+              </div>
+            </div>
+            <div className="flex items-center space-x-2">
+              <Switch
+                id="new-default-tracking"
+                checked={newApp.is_default_tracking}
+                onCheckedChange={(checked) => setNewApp({ ...newApp, is_default_tracking: checked })}
+              />
+              <Label htmlFor="new-default-tracking" className="cursor-pointer">
+                Set as default tracking (app will appear by default in Track Usage)
+              </Label>
+            </div>
+            <Separator />
+            <div className="flex gap-2">
+              <Button onClick={addApp} className="flex-1" disabled={uploadingIcon}>
+                <Check className="mr-2 h-4 w-4" />
+                {uploadingIcon ? "Uploading..." : "Save App"}
+              </Button>
+              <Button variant="outline" onClick={() => setShowAddForm(false)} className="flex-1">
+                <X className="mr-2 h-4 w-4" />
+                Cancel
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Bulk Add Form */}
+      {showBulkAdd && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Bulk Add Apps</CardTitle>
+            <CardDescription>Add multiple apps at once</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="space-y-3 max-h-96 overflow-y-auto">
+              {bulkApps.map((app, index) => (
+                <div key={index} className="p-4 border rounded-lg space-y-3">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-sm font-medium">App {index + 1}</span>
+                    {bulkApps.length > 1 && (
+                      <Button size="sm" variant="ghost" onClick={() => removeBulkRow(index)}>
+                        <X className="h-4 w-4" />
+                      </Button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <Input
+                      placeholder="App Name *"
+                      value={app.app_name}
+                      onChange={(e) => updateBulkRow(index, "app_name", e.target.value)}
+                    />
+                    <Input
+                      placeholder="Package Name"
+                      value={app.package_name}
+                      onChange={(e) => updateBulkRow(index, "package_name", e.target.value)}
+                    />
+                    <Select value={app.category} onValueChange={(value) => updateBulkRow(index, "category", value)}>
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="social">Social</SelectItem>
+                        <SelectItem value="productivity">Productivity</SelectItem>
+                        <SelectItem value="entertainment">Entertainment</SelectItem>
+                        <SelectItem value="education">Education</SelectItem>
+                        <SelectItem value="shopping">Shopping</SelectItem>
+                        <SelectItem value="news">News</SelectItem>
+                        <SelectItem value="health">Health & Fitness</SelectItem>
+                        <SelectItem value="gaming">Gaming</SelectItem>
+                        <SelectItem value="communication">Communication</SelectItem>
+                        <SelectItem value="other">Other</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label className="text-sm font-medium">App Icon</Label>
+                    <Tabs defaultValue="url" className="w-full">
+                      <TabsList className="grid w-full grid-cols-2">
+                        <TabsTrigger value="url">Icon URL</TabsTrigger>
+                        <TabsTrigger value="upload">Upload File</TabsTrigger>
+                      </TabsList>
+                      <TabsContent value="url" className="space-y-2">
+                        <Input
+                          placeholder="https://example.com/icon.png"
+                          value={app.icon_url}
+                          onChange={(e) => {
+                            updateBulkRow(index, "icon_url", e.target.value)
+                            // Clear file if URL is provided
+                            if (e.target.value) {
+                              const updated = [...bulkApps]
+                              updated[index] = { ...updated[index], icon_file: null }
+                              setBulkApps(updated)
+                              setBulkIconPreviews((prev) => {
+                                const newPreviews = { ...prev }
+                                delete newPreviews[index]
+                                return newPreviews
+                              })
+                            }
+                          }}
+                        />
+                        {app.icon_url && (
+                          <div className="flex items-center gap-2">
+                            <Avatar className="h-8 w-8">
+                              <AvatarImage src={app.icon_url || "/placeholder.svg"} />
+                              <AvatarFallback>{app.app_name.charAt(0)}</AvatarFallback>
+                            </Avatar>
+                            <span className="text-xs text-muted-foreground">Preview</span>
+                          </div>
+                        )}
+                      </TabsContent>
+                      <TabsContent value="upload" className="space-y-2">
+                        <div className="flex items-center gap-2">
+                          <Input
+                            id={`bulk-icon-file-${index}`}
+                            type="file"
+                            accept="image/png,image/jpeg,image/jpg,image/webp,image/x-icon"
+                            onChange={(e) => handleBulkIconFile(index, e.target.files?.[0] || null)}
+                            className="flex-1"
+                          />
+                          {app.icon_file && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => {
+                                handleBulkIconFile(index, null)
+                                const input = document.getElementById(
+                                  `bulk-icon-file-${index}`,
+                                ) as HTMLInputElement | null
+                                if (input) input.value = ""
+                              }}
+                            >
+                              <X className="h-4 w-4" />
+                            </Button>
+                          )}
+                        </div>
+                        {bulkIconPreviews[index] && (
+                          <div className="flex items-center gap-2">
+                            <Avatar className="h-8 w-8">
+                              <AvatarImage src={bulkIconPreviews[index] || undefined} />
+                              <AvatarFallback>{app.app_name.charAt(0)}</AvatarFallback>
+                            </Avatar>
+                            <span className="text-xs text-muted-foreground">Preview</span>
+                          </div>
+                        )}
+                        <p className="text-xs text-muted-foreground">Max 2MB, PNG/JPG/WEBP/ICO only</p>
+                      </TabsContent>
+                    </Tabs>
+                  </div>
+
+                  <div className="flex items-center space-x-2">
+                    <Switch
+                      checked={app.is_default_tracking}
+                      onCheckedChange={(checked) => updateBulkRow(index, "is_default_tracking", checked)}
+                    />
+                    <Label className="text-sm">Default tracking</Label>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <Button onClick={addBulkRow} variant="outline" className="w-full bg-transparent">
+              <Plus className="mr-2 h-4 w-4" />
+              Add Another App
+            </Button>
+            <Separator />
+            <div className="flex gap-2">
+              <Button onClick={addBulkApps} className="flex-1">
+                <Check className="mr-2 h-4 w-4" />
+                Save All Apps
+              </Button>
+              <Button variant="outline" onClick={() => setShowBulkAdd(false)} className="flex-1">
+                <X className="mr-2 h-4 w-4" />
+                Cancel
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Tracked Apps ({apps.length})</CardTitle>
+          <CardDescription>Your list of monitored Android applications</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {loading ? (
+            <div className="text-center py-8 text-muted-foreground">Loading apps...</div>
+          ) : apps.length === 0 ? (
+            <div className="text-center py-8 text-muted-foreground">
+              <Smartphone className="mx-auto h-12 w-12 mb-2 opacity-50" />
+              <p>No apps tracked yet. Add your first app to get started.</p>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {apps.map((app) => (
+                <div
+                  key={app.id}
+                  className="flex items-center justify-between p-3 rounded-lg border bg-card hover:bg-accent/50 transition-colors"
+                >
+                  {editingId === app.id ? (
+                    <div className="flex-1 space-y-3">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <Input
+                          value={editData.app_name}
+                          onChange={(e) => setEditData({ ...editData, app_name: e.target.value })}
+                          placeholder="App name"
+                        />
+                        <Input
+                          value={editData.package_name}
+                          onChange={(e) => setEditData({ ...editData, package_name: e.target.value })}
+                          placeholder="Package name"
+                        />
+                        <Select
+                          value={editData.category}
+                          onValueChange={(value) => setEditData({ ...editData, category: value })}
+                        >
+                          <SelectTrigger>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="social">Social</SelectItem>
+                            <SelectItem value="productivity">Productivity</SelectItem>
+                            <SelectItem value="entertainment">Entertainment</SelectItem>
+                            <SelectItem value="education">Education</SelectItem>
+                            <SelectItem value="shopping">Shopping</SelectItem>
+                            <SelectItem value="news">News</SelectItem>
+                            <SelectItem value="health">Health & Fitness</SelectItem>
+                            <SelectItem value="gaming">Gaming</SelectItem>
+                            <SelectItem value="communication">Communication</SelectItem>
+                            <SelectItem value="other">Other</SelectItem>
+                          </SelectContent>
+                        </Select>
+
+                        <div className="space-y-2">
+                          <Tabs defaultValue={editData.icon_url ? "url" : "upload"} className="w-full">
+                            <TabsList className="grid w-full grid-cols-2">
+                              <TabsTrigger value="url" onClick={() => clearIconSelection(true)}>
+                                <Link2 className="mr-2 h-4 w-4" />
+                                URL
+                              </TabsTrigger>
+                              <TabsTrigger value="upload" onClick={() => setEditData({ ...editData, icon_url: "" })}>
+                                <Upload className="mr-2 h-4 w-4" />
+                                Upload
+                              </TabsTrigger>
+                            </TabsList>
+                            <TabsContent value="url" className="space-y-2">
+                              <Input
+                                value={editData.icon_url}
+                                onChange={(e) => setEditData({ ...editData, icon_url: e.target.value })}
+                                placeholder="Icon URL"
+                                disabled={!!editIconFile}
+                              />
+                            </TabsContent>
+                            <TabsContent value="upload" className="space-y-2">
+                              <div className="flex items-center gap-2">
+                                <Input
+                                  type="file"
+                                  accept="image/png,image/jpeg,image/jpg,image/webp,image/x-icon"
+                                  onChange={(e) => handleIconFileChange(e, true)}
+                                  disabled={!!editData.icon_url}
+                                />
+                                {editIconFile && (
+                                  <Button size="sm" variant="ghost" onClick={() => clearIconSelection(true)}>
+                                    <X className="h-4 w-4" />
+                                  </Button>
+                                )}
+                              </div>
+                              {editIconPreview && (
+                                <img
+                                  src={editIconPreview || "/placeholder.svg"}
+                                  alt="Icon preview"
+                                  className="w-10 h-10 rounded border"
+                                />
+                              )}
+                            </TabsContent>
+                          </Tabs>
+                        </div>
+                      </div>
+                      <div className="flex items-center space-x-2">
+                        <Switch
+                          checked={editData.is_default_tracking}
+                          onCheckedChange={(checked) => setEditData({ ...editData, is_default_tracking: checked })}
+                        />
+                        <Label className="text-sm">Default tracking</Label>
+                      </div>
+                      <div className="flex gap-2">
+                        <Button size="sm" onClick={() => updateApp(app.id)} className="flex-1" disabled={uploadingIcon}>
+                          <Check className="h-4 w-4 mr-2" />
+                          {uploadingIcon ? "Uploading..." : "Save"}
+                        </Button>
+                        <Button size="sm" variant="outline" onClick={() => setEditingId(null)} className="flex-1">
+                          <X className="h-4 w-4 mr-2" />
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex items-center gap-3 flex-1">
+                        {app.icon_url && (
+                          <img
+                            src={app.icon_url || "/placeholder.svg"}
+                            alt={app.app_name}
+                            className="w-10 h-10 rounded"
+                          />
+                        )}
+                        <div className="flex flex-col">
+                          <div className="flex items-center gap-2">
+                            <span className="font-medium">{app.app_name}</span>
+                            {app.is_default_tracking && <Star className="h-4 w-4 fill-yellow-500 text-yellow-500" />}
+                          </div>
+                          {app.package_name && (
+                            <span className="text-xs text-muted-foreground">{app.package_name}</span>
+                          )}
+                          <div className="flex gap-2 mt-1">
+                            {app.category && (
+                              <Badge variant="secondary" className="text-xs capitalize">
+                                {app.category}
+                              </Badge>
+                            )}
+                            <Badge variant={app.is_active ? "default" : "outline"} className="text-xs">
+                              {app.is_active ? "Active" : "Inactive"}
+                            </Badge>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex gap-2">
+                        <Button size="sm" variant="ghost" onClick={() => toggleActive(app.id, app.is_active)}>
+                          {app.is_active ? "Deactivate" : "Activate"}
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => startEdit(app)}>
+                          <Edit2 className="h-4 w-4" />
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => confirmDelete(app)}>
+                          <Trash2 className="h-4 w-4 text-destructive" />
+                        </Button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete App</AlertDialogTitle>
+            <AlertDialogDescription>
+              Are you sure you want to delete <strong>{appToDelete?.app_name}</strong>? This action cannot be undone and
+              will remove all associated usage data.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={() => setAppToDelete(null)}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={deleteApp}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  )
+}
