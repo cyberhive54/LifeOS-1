@@ -1,21 +1,16 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useState, Suspense, useMemo } from "react"
 import { useSearchParams } from "next/navigation"
 import { createClient } from "@/lib/supabase/client"
 import { useToast } from "@/hooks/use-toast"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Calendar } from "lucide-react"
-import { SleepSection } from "@/components/day/sleep-section"
-import { BrushSection } from "@/components/day/brush-section"
-import { NoFapSection } from "@/components/day/no-fap-section"
-import { StudySection } from "@/components/day/study-section"
-import { MealsSection } from "@/components/day/meals-section"
-import { ExerciseSection } from "@/components/day/exercise-section"
-import { BathSection } from "@/components/day/bath-section"
 import { MissingDataModal } from "@/components/day/missing-data-modal"
-import { checkMissingDataAlert, getModalStatus } from "@/lib/missing-data-checker"
+import { checkMissingDataAlert, getModalStatus, getTodayDate } from "@/lib/missing-data-checker"
+import { DEFAULT_DAY_PAGE_CONFIG } from "@/lib/day-page-config"
+import { renderSection } from "@/lib/day-section-components"
 
 type LifeDay = {
   id: string
@@ -35,15 +30,35 @@ type LifeDay = {
   study_minutes: number
   exercise_total_minutes: number
   bath_total_minutes: number
+  exercise_done?: boolean
+  bath_done?: boolean
+  cooking_done?: boolean
+  steps?: number
+  weight_measured?: boolean
+  weight_kg?: number | null
+  laundry_done?: boolean
+  earning?: number
+  spending?: number
+  bathroom_morning_done?: boolean
+  meditation_done?: boolean
+  no_porn_watch_done?: boolean
+  no_fap_done?: boolean
+  work_done?: boolean
+  more_sleep_sessions_done?: boolean
 }
 
-export default function DayPage() {
+function DayPageContent() {
   const searchParams = useSearchParams()
-  const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split("T")[0])
+  const [selectedDate, setSelectedDate] = useState<string>(getTodayDate())
   const [lifeDayData, setLifeDayData] = useState<LifeDay | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
-  const [activeTab, setActiveTab] = useState("basics")
+  // Get default tab from config (first tab)
+  const defaultTab = DEFAULT_DAY_PAGE_CONFIG.tabs[0]?.id || "basics"
+  const [activeTab, setActiveTab] = useState(defaultTab)
+  
+  // Memoize config for performance
+  const pageConfig = useMemo(() => DEFAULT_DAY_PAGE_CONFIG, [])
   const [highlightedSection, setHighlightedSection] = useState<string | null>(null)
   const [missingDataAlert, setMissingDataAlert] = useState<any>(null)
   const [showMissingModal, setShowMissingModal] = useState(false)
@@ -65,8 +80,10 @@ export default function DayPage() {
 
     if (sectionParam) {
       setHighlightedSection(sectionParam)
-      // Scroll to section after a small delay
-      setTimeout(() => scrollToSection(sectionParam), 500)
+      // Scroll to section after a delay to ensure tab content is rendered
+      // If tab is also changing, wait longer for tab content to render
+      const delay = tabParam ? 800 : 500
+      setTimeout(() => scrollToSection(sectionParam), delay)
     }
   }, [searchParams])
 
@@ -74,10 +91,10 @@ export default function DayPage() {
     const element = document.getElementById(`section-${sectionId}`)
     if (element) {
       element.scrollIntoView({ behavior: "smooth", block: "start" })
-      element.classList.add("animate-pulse")
+      element.classList.add("animate-pulse-green")
       setTimeout(() => {
-        element.classList.remove("animate-pulse")
-      }, 2000)
+        element.classList.remove("animate-pulse-green")
+      }, 3000)
     }
   }
 
@@ -215,41 +232,58 @@ export default function DayPage() {
         </div>
       ) : (
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-          <TabsList className="grid w-full grid-cols-3">
-            <TabsTrigger value="basics">Basics</TabsTrigger>
-            <TabsTrigger value="meals">Meals</TabsTrigger>
-            <TabsTrigger value="activities">Activities</TabsTrigger>
+          <TabsList 
+            className="grid w-full" 
+            style={{ gridTemplateColumns: `repeat(${pageConfig.tabs.length}, minmax(0, 1fr))` }}
+          >
+            {pageConfig.tabs.map((tab) => (
+              <TabsTrigger key={tab.id} value={tab.id}>
+                {tab.label}
+              </TabsTrigger>
+            ))}
           </TabsList>
 
-          <TabsContent value="basics" className="space-y-4">
-            <div id="section-sleep">
-              <SleepSection data={lifeDayData} onSave={saveLifeDay} isSaving={isSaving} />
-            </div>
-            <div id="section-brush">
-              <BrushSection data={lifeDayData} onSave={saveLifeDay} isSaving={isSaving} sleepData={lifeDayData} />
-            </div>
-            <NoFapSection data={lifeDayData} onSave={saveLifeDay} isSaving={isSaving} />
-            <StudySection data={lifeDayData} onSave={saveLifeDay} isSaving={isSaving} />
-          </TabsContent>
+          {pageConfig.tabs.map((tab) => (
+            <TabsContent key={tab.id} value={tab.id} className="space-y-4">
+              {tab.sectionIds.map((sectionId) => {
+                const sectionElement = renderSection(sectionId, {
+                  lifeDayId: lifeDayData?.id,
+                  date: selectedDate,
+                  sleepData: lifeDayData,
+                  data: lifeDayData,
+                  onSave: saveLifeDay,
+                  isSaving: isSaving,
+                  selectedDate: selectedDate,
+                })
 
-          <TabsContent value="meals" className="space-y-4">
-            <div id="section-meals">
-              <MealsSection lifeDayId={lifeDayData?.id} date={selectedDate} sleepData={lifeDayData} />
+                return (
+                  <div key={sectionId} id={`section-${sectionId}`}>
+                    {sectionElement}
             </div>
+                )
+              })}
           </TabsContent>
-
-          <TabsContent value="activities" className="space-y-4">
-            <div id="section-exercise">
-              <ExerciseSection lifeDayId={lifeDayData?.id} date={selectedDate} sleepData={lifeDayData} />
-            </div>
-            <div id="section-bath">
-              <BathSection lifeDayId={lifeDayData?.id} date={selectedDate} sleepData={lifeDayData} />
-            </div>
-          </TabsContent>
+          ))}
         </Tabs>
       )}
 
       <MissingDataModal alert={missingDataAlert} isOpen={showMissingModal} onClose={() => setShowMissingModal(false)} />
     </div>
+  )
+}
+
+export default function DayPage() {
+  return (
+    <Suspense fallback={
+      <div className="container mx-auto max-w-4xl p-4 md:p-6 space-y-6">
+        <div className="space-y-4">
+          <Skeleton className="h-48 w-full" />
+          <Skeleton className="h-48 w-full" />
+          <Skeleton className="h-48 w-full" />
+        </div>
+      </div>
+    }>
+      <DayPageContent />
+    </Suspense>
   )
 }

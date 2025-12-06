@@ -1,26 +1,49 @@
 -- ============================================
 -- Create Storage Bucket for Journal Photos
 -- ============================================
+-- 
+-- IMPORTANT: Storage buckets CANNOT be created via SQL.
+-- You MUST create this bucket manually in the Supabase Dashboard.
+--
+-- This file contains instructions only (not executable SQL).
+-- See docs/JOURNAL_STORAGE_SETUP.md for detailed step-by-step guide.
+-- ============================================
 
--- Note: This needs to be run manually in Supabase dashboard or via Supabase CLI
--- as storage bucket creation is not available via SQL
-
--- After creating the bucket 'journal-photos' in Supabase Storage UI:
--- 1. Go to Storage > journal-photos
--- 2. Set the bucket to be private (not public)
--- 3. Add RLS policies:
-
--- Allow authenticated users to upload their own photos
--- Policy name: Users can upload their own photos
--- Allowed operation: INSERT
--- Policy definition: (bucket_id = 'journal-photos' AND auth.uid()::text = (storage.foldername(name))[1])
-
--- Allow authenticated users to read their own photos
--- Policy name: Users can read their own photos  
--- Allowed operation: SELECT
--- Policy definition: (bucket_id = 'journal-photos' AND auth.uid()::text = (storage.foldername(name))[1])
-
--- Allow authenticated users to delete their own photos
--- Policy name: Users can delete their own photos
--- Allowed operation: DELETE
--- Policy definition: (bucket_id = 'journal-photos' AND auth.uid()::text = (storage.foldername(name))[1])
+-- MANUAL SETUP REQUIRED IN SUPABASE DASHBOARD:
+--
+-- STEP 1: Create the Storage Bucket
+-- ----------------------------------
+-- 1. Go to Supabase Dashboard > Storage
+-- 2. Click "New bucket" or "Create bucket"
+-- 3. Bucket name: journal-photos (must be exactly this)
+-- 4. Public bucket: UNCHECKED (keep it private)
+-- 5. Click "Create bucket"
+--
+-- STEP 2: Add RLS Policies
+-- -------------------------
+-- After creating the bucket, go to Storage > Policies (or bucket > Policies tab)
+-- Create these 3 policies:
+--
+-- Policy 1: INSERT (Upload)
+--   Policy name: Users can upload their own photos
+--   Allowed operation: INSERT
+--   Policy definition:
+--     (bucket_id = 'journal-photos' AND auth.uid()::text = (storage.foldername(name))[1])
+--
+-- Policy 2: SELECT (Read)
+--   Policy name: Users can read their own photos
+--   Allowed operation: SELECT
+--   Policy definition:
+--     (bucket_id = 'journal-photos' AND auth.uid()::text = (storage.foldername(name))[1])
+--
+-- Policy 3: DELETE (Delete)
+--   Policy name: Users can delete their own photos
+--   Allowed operation: DELETE
+--   Policy definition:
+--     (bucket_id = 'journal-photos' AND auth.uid()::text = (storage.foldername(name))[1])
+--
+-- FILE STRUCTURE:
+-- Photos are stored with path: {user_id}/{life_day_id}/{timestamp}.{ext}
+-- The RLS policy checks that the first folder ({user_id}) matches the authenticated user's ID.
+--
+-- For detailed instructions, see: docs/JOURNAL_STORAGE_SETUP.md

@@ -17,16 +17,16 @@ import {
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Utensils, Plus, Trash2 } from "lucide-react"
+import { Utensils, Plus, Trash2, CheckCircle2, Edit } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
-import { validateMealTime } from "@/lib/daily-log-validation"
+import { validateMealTime, isAfterWakeUp, isDuringSleep } from "@/lib/daily-log-validation"
 
 type TimeBlock = {
   id: string
   label: string
-  start_time: string
-  end_time: string
-  duration_minutes: number
+  start_time: string | null
+  end_time: string | null
+  duration_minutes: number | null
   on_time: boolean | null
 }
 
@@ -50,6 +50,8 @@ export function MealsSection({
   const [mealType, setMealType] = useState("breakfast")
   const [startTime, setStartTime] = useState("")
   const [endTime, setEndTime] = useState("")
+  const [error, setError] = useState("")
+  const [editingMealId, setEditingMealId] = useState<string | null>(null)
   const { toast } = useToast()
   const supabase = createClient()
 
@@ -100,31 +102,100 @@ export function MealsSection({
   }
 
   const addMeal = async () => {
-    if (!lifeDayId || !startTime || !endTime) {
+    setError("") // Clear previous errors
+    
+    if (!lifeDayId) {
+      const errorMsg = "Please save basic data first"
+      setError(errorMsg)
       toast({
         variant: "destructive",
         title: "Missing data",
-        description: "Please fill in all fields",
+        description: errorMsg,
       })
       return
     }
 
-    // Validate with sleep data
+    // At least one time must be provided
+    if (!startTime && !endTime) {
+      const errorMsg = "Please provide at least start time or end time"
+      setError(errorMsg)
+      toast({
+        variant: "destructive",
+        title: "Missing data",
+        description: errorMsg,
+      })
+      return
+    }
+
+    // Validate with sleep data if times are provided
     if (sleepData) {
-      const startDateTime = `${date}T${startTime}:00`
-      const endDateTime = `${date}T${endTime}:00`
+      // If both times provided, validate the range
+      if (startTime && endTime) {
+        const startDateTime = `${date}T${startTime}:00`
+        const endDateTime = `${date}T${endTime}:00`
 
-      const existingBlocks = await loadAllTimeBlocks()
+        const existingBlocks = await loadAllTimeBlocks()
 
-      const validation = validateMealTime(startDateTime, endDateTime, mealType, sleepData, existingBlocks)
+        const validation = validateMealTime(startDateTime, endDateTime, mealType, sleepData, existingBlocks)
 
-      if (!validation.isValid) {
-        toast({
-          variant: "destructive",
-          title: "Validation Error",
-          description: validation.message,
-        })
-        return
+        if (!validation.isValid) {
+          setError(validation.message)
+          toast({
+            variant: "destructive",
+            title: "Validation Error",
+            description: validation.message,
+          })
+          return
+        }
+      } else if (startTime) {
+        // Validate only start time against wake time (for breakfast/brunch)
+        const startDateTime = `${date}T${startTime}:00`
+        if ((mealType === "breakfast" || mealType === "brunch") && !isAfterWakeUp(startDateTime, sleepData)) {
+          const errorMsg = `${mealType.charAt(0).toUpperCase() + mealType.slice(1)} must be after wake up time`
+          setError(errorMsg)
+          toast({
+            variant: "destructive",
+            title: "Validation Error",
+            description: errorMsg,
+          })
+          return
+        }
+        // Check if during sleep
+        if (isDuringSleep(startDateTime, sleepData)) {
+          const errorMsg = "Meal time cannot be during sleep period"
+          setError(errorMsg)
+          toast({
+            variant: "destructive",
+            title: "Validation Error",
+            description: errorMsg,
+          })
+          return
+        }
+      } else if (endTime) {
+        // Validate only end time against wake time (for breakfast/brunch)
+        const endDateTime = `${date}T${endTime}:00`
+        if ((mealType === "breakfast" || mealType === "brunch") && !isAfterWakeUp(endDateTime, sleepData)) {
+          const errorMsg = `${mealType.charAt(0).toUpperCase() + mealType.slice(1)} must be after wake up time`
+          setError(errorMsg)
+          toast({
+            variant: "destructive",
+            title: "Validation Error",
+            description: errorMsg,
+          })
+          return
+        }
+        // Check if during sleep
+        const { isDuringSleep } = await import("@/lib/daily-log-validation")
+        if (isDuringSleep(endDateTime, sleepData)) {
+          const errorMsg = "Meal time cannot be during sleep period"
+          setError(errorMsg)
+          toast({
+            variant: "destructive",
+            title: "Validation Error",
+            description: errorMsg,
+          })
+          return
+        }
       }
     }
 
@@ -134,8 +205,8 @@ export function MealsSection({
       } = await supabase.auth.getUser()
       if (!user) return
 
-      const startDateTime = `${date}T${startTime}:00`
-      const endDateTime = `${date}T${endTime}:00`
+      const startDateTime = startTime ? `${date}T${startTime}:00` : null
+      const endDateTime = endTime ? `${date}T${endTime}:00` : null
 
       const { error } = await supabase.from("time_blocks").insert({
         user_id: user.id,
@@ -152,10 +223,181 @@ export function MealsSection({
       setIsDialogOpen(false)
       setStartTime("")
       setEndTime("")
+      setError("")
       await loadMeals()
     } catch (error) {
       console.error("[v0] Error adding meal:", error)
       toast({ variant: "destructive", title: "Error", description: "Failed to add meal" })
+    }
+  }
+
+  const handleEditMeal = (meal: TimeBlock) => {
+    setEditingMealId(meal.id)
+    setMealType(meal.label)
+    
+    // Extract time from ISO string and convert to IST, then format as HH:MM
+    if (meal.start_time) {
+      const startDate = new Date(meal.start_time)
+      // Format time in IST timezone
+      const formatter = new Intl.DateTimeFormat("en-IN", {
+        timeZone: "Asia/Kolkata",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      })
+      const parts = formatter.formatToParts(startDate)
+      const hours = parts.find(p => p.type === "hour")?.value || "00"
+      const minutes = parts.find(p => p.type === "minute")?.value || "00"
+      setStartTime(`${hours}:${minutes}`)
+    } else {
+      setStartTime("")
+    }
+    
+    if (meal.end_time) {
+      const endDate = new Date(meal.end_time)
+      // Format time in IST timezone
+      const formatter = new Intl.DateTimeFormat("en-IN", {
+        timeZone: "Asia/Kolkata",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      })
+      const parts = formatter.formatToParts(endDate)
+      const hours = parts.find(p => p.type === "hour")?.value || "00"
+      const minutes = parts.find(p => p.type === "minute")?.value || "00"
+      setEndTime(`${hours}:${minutes}`)
+    } else {
+      setEndTime("")
+    }
+    
+    setIsDialogOpen(true)
+  }
+
+  const updateMeal = async () => {
+    setError("") // Clear previous errors
+    
+    if (!lifeDayId || !editingMealId) {
+      const errorMsg = "Please save basic data first"
+      setError(errorMsg)
+      toast({
+        variant: "destructive",
+        title: "Missing data",
+        description: errorMsg,
+      })
+      return
+    }
+
+    // At least one time must be provided
+    if (!startTime && !endTime) {
+      const errorMsg = "Please provide at least start time or end time"
+      setError(errorMsg)
+      toast({
+        variant: "destructive",
+        title: "Missing data",
+        description: errorMsg,
+      })
+      return
+    }
+
+    // Validate with sleep data if times are provided
+    if (sleepData) {
+      // If both times provided, validate the range
+      if (startTime && endTime) {
+        const startDateTime = `${date}T${startTime}:00`
+        const endDateTime = `${date}T${endTime}:00`
+
+        const existingBlocks = await loadAllTimeBlocks()
+
+        const validation = validateMealTime(startDateTime, endDateTime, mealType, sleepData, existingBlocks)
+
+        if (!validation.isValid) {
+          setError(validation.message)
+          toast({
+            variant: "destructive",
+            title: "Validation Error",
+            description: validation.message,
+          })
+          return
+        }
+      } else if (startTime) {
+        // Validate only start time against wake time (for breakfast/brunch)
+        const startDateTime = `${date}T${startTime}:00`
+        if ((mealType === "breakfast" || mealType === "brunch") && !isAfterWakeUp(startDateTime, sleepData)) {
+          const errorMsg = `${mealType.charAt(0).toUpperCase() + mealType.slice(1)} must be after wake up time`
+          setError(errorMsg)
+          toast({
+            variant: "destructive",
+            title: "Validation Error",
+            description: errorMsg,
+          })
+          return
+        }
+        // Check if during sleep
+        if (isDuringSleep(startDateTime, sleepData)) {
+          const errorMsg = "Meal time cannot be during sleep period"
+          setError(errorMsg)
+          toast({
+            variant: "destructive",
+            title: "Validation Error",
+            description: errorMsg,
+          })
+          return
+        }
+      } else if (endTime) {
+        // Validate only end time against wake time (for breakfast/brunch)
+        const endDateTime = `${date}T${endTime}:00`
+        if ((mealType === "breakfast" || mealType === "brunch") && !isAfterWakeUp(endDateTime, sleepData)) {
+          const errorMsg = `${mealType.charAt(0).toUpperCase() + mealType.slice(1)} must be after wake up time`
+          setError(errorMsg)
+          toast({
+            variant: "destructive",
+            title: "Validation Error",
+            description: errorMsg,
+          })
+          return
+        }
+        // Check if during sleep
+        const { isDuringSleep } = await import("@/lib/daily-log-validation")
+        if (isDuringSleep(endDateTime, sleepData)) {
+          const errorMsg = "Meal time cannot be during sleep period"
+          setError(errorMsg)
+          toast({
+            variant: "destructive",
+            title: "Validation Error",
+            description: errorMsg,
+          })
+          return
+        }
+      }
+    }
+
+    try {
+      const startDateTime = startTime ? `${date}T${startTime}:00` : null
+      const endDateTime = endTime ? `${date}T${endTime}:00` : null
+
+      const { error } = await supabase
+        .from("time_blocks")
+        .update({
+          label: mealType,
+          start_time: startDateTime,
+          end_time: endDateTime,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", editingMealId)
+
+      if (error) throw error
+
+      toast({ title: "Meal updated", description: "Successfully updated meal" })
+      setIsDialogOpen(false)
+      setMealType("breakfast")
+      setStartTime("")
+      setEndTime("")
+      setError("")
+      setEditingMealId(null)
+      await loadMeals()
+    } catch (error) {
+      console.error("[v0] Error updating meal:", error)
+      toast({ variant: "destructive", title: "Error", description: "Failed to update meal" })
     }
   }
 
@@ -180,7 +422,16 @@ export function MealsSection({
             <Utensils className="h-5 w-5 text-primary" />
             <CardTitle>Meals</CardTitle>
           </div>
-          <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
+          <Dialog open={isDialogOpen} onOpenChange={(open) => {
+            setIsDialogOpen(open)
+            if (!open) {
+              setError("")
+              setMealType("breakfast")
+              setStartTime("")
+              setEndTime("")
+              setEditingMealId(null)
+            }
+          }}>
             <DialogTrigger asChild>
               <Button size="sm" disabled={!lifeDayId}>
                 <Plus className="mr-2 h-4 w-4" />
@@ -189,18 +440,27 @@ export function MealsSection({
             </DialogTrigger>
             <DialogContent>
               <DialogHeader>
-                <DialogTitle>Add Meal</DialogTitle>
-                <DialogDescription>Record when you ate</DialogDescription>
+                <DialogTitle>{editingMealId ? "Edit Meal" : "Add Meal"}</DialogTitle>
+                <DialogDescription>{editingMealId ? "Update your meal record" : "Record when you ate"}</DialogDescription>
               </DialogHeader>
               <div className="space-y-4">
+                {error && (
+                  <div className="text-sm text-destructive bg-destructive/10 p-2 rounded">
+                    {error}
+                  </div>
+                )}
                 <div className="space-y-2">
                   <Label>Meal Type</Label>
-                  <Select value={mealType} onValueChange={setMealType}>
+                  <Select value={mealType} onValueChange={(value) => {
+                    setMealType(value)
+                    setError("") // Clear error when user changes meal type
+                  }}>
                     <SelectTrigger>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="breakfast">Breakfast</SelectItem>
+                      <SelectItem value="brunch">Brunch</SelectItem>
                       <SelectItem value="lunch">Lunch</SelectItem>
                       <SelectItem value="dinner">Dinner</SelectItem>
                       <SelectItem value="snack">Snack</SelectItem>
@@ -209,17 +469,36 @@ export function MealsSection({
                 </div>
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div className="space-y-2">
-                    <Label>Start Time</Label>
-                    <Input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
+                    <Label>Start Time (Optional)</Label>
+                    <Input 
+                      type="time" 
+                      value={startTime} 
+                      onChange={(e) => {
+                        setStartTime(e.target.value)
+                        setError("") // Clear error when user changes time
+                      }} 
+                    />
                   </div>
                   <div className="space-y-2">
-                    <Label>End Time</Label>
-                    <Input type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} />
+                    <Label>End Time (Optional)</Label>
+                    <Input 
+                      type="time" 
+                      value={endTime} 
+                      onChange={(e) => {
+                        setEndTime(e.target.value)
+                        setError("") // Clear error when user changes time
+                      }} 
+                    />
                   </div>
                 </div>
+                <p className="text-xs text-muted-foreground">
+                  You can provide start time only, end time only, or both
+                </p>
               </div>
               <DialogFooter>
-                <Button onClick={addMeal}>Add Meal</Button>
+                <Button onClick={editingMealId ? updateMeal : addMeal}>
+                  {editingMealId ? "Update Meal" : "Add Meal"}
+                </Button>
               </DialogFooter>
             </DialogContent>
           </Dialog>
@@ -240,16 +519,53 @@ export function MealsSection({
                 <div className="flex-1">
                   <div className="flex items-center gap-2">
                     <span className="font-medium capitalize">{meal.label}</span>
-                    <Badge variant="secondary">{meal.duration_minutes} min</Badge>
+                    {meal.duration_minutes && (
+                      <Badge variant="secondary">{meal.duration_minutes} min</Badge>
+                    )}
+                    <Badge variant="outline" className="gap-1">
+                      <CheckCircle2 className="h-3 w-3 text-green-500" />
+                      Saved
+                    </Badge>
                   </div>
                   <p className="text-sm text-muted-foreground">
-                    {new Date(meal.start_time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} -{" "}
-                    {new Date(meal.end_time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                    {meal.start_time && meal.end_time ? (
+                      <>
+                        {new Date(meal.start_time).toLocaleTimeString("en-IN", { 
+                          hour: "2-digit", 
+                          minute: "2-digit",
+                          timeZone: "Asia/Kolkata"
+                        })} -{" "}
+                        {new Date(meal.end_time).toLocaleTimeString("en-IN", { 
+                          hour: "2-digit", 
+                          minute: "2-digit",
+                          timeZone: "Asia/Kolkata"
+                        })}
+                      </>
+                    ) : meal.start_time ? (
+                      `Started: ${new Date(meal.start_time).toLocaleTimeString("en-IN", { 
+                        hour: "2-digit", 
+                        minute: "2-digit",
+                        timeZone: "Asia/Kolkata"
+                      })}`
+                    ) : meal.end_time ? (
+                      `Ended: ${new Date(meal.end_time).toLocaleTimeString("en-IN", { 
+                        hour: "2-digit", 
+                        minute: "2-digit",
+                        timeZone: "Asia/Kolkata"
+                      })}`
+                    ) : (
+                      "Time not specified"
+                    )}
                   </p>
                 </div>
-                <Button variant="ghost" size="icon" onClick={() => deleteMeal(meal.id)}>
-                  <Trash2 className="h-4 w-4" />
-                </Button>
+                <div className="flex items-center gap-2">
+                  <Button variant="ghost" size="icon" onClick={() => handleEditMeal(meal)}>
+                    <Edit className="h-4 w-4" />
+                  </Button>
+                  <Button variant="ghost" size="icon" onClick={() => deleteMeal(meal.id)}>
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                </div>
               </div>
             ))}
           </div>

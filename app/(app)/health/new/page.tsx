@@ -1,36 +1,69 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect, Suspense } from "react"
 import { createClient } from "@/lib/supabase/client"
 import { useToast } from "@/hooks/use-toast"
-import { useRouter } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
+import { getTodayDate } from "@/lib/missing-data-checker"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Badge } from "@/components/ui/badge"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Loader2 } from "lucide-react"
 
-export default function NewHealthEpisodePage() {
+function NewHealthEpisodePageContent() {
+  const searchParams = useSearchParams()
   const [name, setName] = useState("")
-  const [startDate, setStartDate] = useState(new Date().toISOString().split("T")[0])
+  const [startDate, setStartDate] = useState(() => {
+    const dateParam = searchParams.get("start_date")
+    return dateParam || getTodayDate()
+  })
   const [endDate, setEndDate] = useState("")
   const [severity, setSeverity] = useState("5")
   const [medications, setMedications] = useState("")
   const [possibleCause, setPossibleCause] = useState("")
   const [notes, setNotes] = useState("")
   const [isSaving, setIsSaving] = useState(false)
+  const [nameError, setNameError] = useState<string>("")
+  const [startDateError, setStartDateError] = useState<string>("")
   const { toast } = useToast()
   const router = useRouter()
   const supabase = createClient()
 
+  useEffect(() => {
+    const dateParam = searchParams.get("start_date")
+    if (dateParam) {
+      setStartDate(dateParam)
+    }
+  }, [searchParams])
+
   const handleSave = async () => {
-    if (!name || !startDate) {
+    // Reset errors
+    setNameError("")
+    setStartDateError("")
+
+    let hasError = false
+
+    // Validate name
+    if (!name || name.trim() === "") {
+      setNameError("Please provide an episode name or condition")
+      hasError = true
+    }
+
+    // Validate start date
+    if (!startDate) {
+      setStartDateError("Please select a start date")
+      hasError = true
+    }
+
+    if (hasError) {
       toast({
         variant: "destructive",
         title: "Missing information",
-        description: "Please provide at least a name and start date",
+        description: "Please fill in all required fields",
       })
       return
     }
@@ -92,14 +125,33 @@ export default function NewHealthEpisodePage() {
               id="name"
               placeholder="e.g., Cold, Migraine, Fever"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => {
+                setName(e.target.value)
+                setNameError("")
+              }}
+              className={nameError ? "border-destructive" : ""}
             />
+            {nameError && (
+              <p className="text-xs text-destructive">{nameError}</p>
+            )}
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="start-date">Start Date</Label>
-              <Input id="start-date" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+              <Input
+                id="start-date"
+                type="date"
+                value={startDate}
+                onChange={(e) => {
+                  setStartDate(e.target.value)
+                  setStartDateError("")
+                }}
+                className={startDateError ? "border-destructive" : ""}
+              />
+              {startDateError && (
+                <p className="text-xs text-destructive">{startDateError}</p>
+              )}
             </div>
             <div className="space-y-2">
               <Label htmlFor="end-date">End Date (optional)</Label>
@@ -185,5 +237,20 @@ export default function NewHealthEpisodePage() {
         </Button>
       </div>
     </div>
+  )
+}
+
+export default function NewHealthEpisodePage() {
+  return (
+    <Suspense fallback={
+      <div className="container mx-auto max-w-4xl p-4 md:p-6 space-y-6">
+        <div className="space-y-4">
+          <Skeleton className="h-48 w-full" />
+          <Skeleton className="h-48 w-full" />
+        </div>
+      </div>
+    }>
+      <NewHealthEpisodePageContent />
+    </Suspense>
   )
 }

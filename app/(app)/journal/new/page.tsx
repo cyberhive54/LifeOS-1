@@ -2,10 +2,11 @@
 
 import type React from "react"
 
-import { useState } from "react"
+import { useState, useEffect, Suspense } from "react"
 import { createClient } from "@/lib/supabase/client"
 import { useToast } from "@/hooks/use-toast"
-import { useRouter } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
+import { getTodayDate } from "@/lib/missing-data-checker"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
@@ -13,55 +14,84 @@ import { Textarea } from "@/components/ui/textarea"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Badge } from "@/components/ui/badge"
+import { Skeleton } from "@/components/ui/skeleton"
 import { X, Upload, Loader2 } from "lucide-react"
+import { MOOD_OPTIONS, DAY_TAG_OPTIONS } from "@/lib/journal-config"
+import Link from "next/link"
 
-const MOOD_OPTIONS = [
-  "happy",
-  "content",
-  "excited",
-  "grateful",
-  "peaceful",
-  "tired",
-  "stressed",
-  "anxious",
-  "sad",
-  "frustrated",
-  "angry",
-  "bored",
-  "lonely",
-  "motivated",
-  "inspired",
-]
-
-const DAY_TAG_OPTIONS = [
-  "productive",
-  "lazy",
-  "focus",
-  "distracted",
-  "healthy",
-  "sick",
-  "social",
-  "alone",
-  "creative",
-  "routine",
-  "adventure",
-  "rest",
-  "learning",
-  "exercise",
-  "indulgent",
-]
-
-export default function NewJournalPage() {
-  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split("T")[0])
+function NewJournalPageContent() {
+  const searchParams = useSearchParams()
+  const [selectedDate, setSelectedDate] = useState(() => {
+    const dateParam = searchParams.get("date")
+    return dateParam || getTodayDate()
+  })
   const [rating, setRating] = useState("5")
   const [moodTag, setMoodTag] = useState("")
   const [dayTags, setDayTags] = useState<string[]>([])
   const [text, setText] = useState("")
   const [photos, setPhotos] = useState<File[]>([])
   const [isSaving, setIsSaving] = useState(false)
+  const [dateError, setDateError] = useState<string>("")
+  const [moodError, setMoodError] = useState<string>("")
+  const [tagsError, setTagsError] = useState<string>("")
+  const [journalExists, setJournalExists] = useState(false)
+  const [checkingDate, setCheckingDate] = useState(false)
   const { toast } = useToast()
   const router = useRouter()
   const supabase = createClient()
+
+  useEffect(() => {
+    const dateParam = searchParams.get("date")
+    if (dateParam) {
+      setSelectedDate(dateParam)
+    }
+  }, [searchParams])
+
+  // Check if journal exists for selected date
+  useEffect(() => {
+    const checkJournalExists = async () => {
+      if (!selectedDate) return
+      
+      setCheckingDate(true)
+      setDateError("")
+      setJournalExists(false)
+      
+      try {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser()
+        if (!user) return
+
+        // Check if life_day exists for this date
+        const { data: lifeDay } = await supabase
+          .from("life_days")
+          .select("id")
+          .eq("user_id", user.id)
+          .eq("date", selectedDate)
+          .maybeSingle()
+
+        if (lifeDay) {
+          // Check if journal entry exists for this life_day
+          const { data: journalEntry } = await supabase
+            .from("journal_entries")
+            .select("id")
+            .eq("life_day_id", lifeDay.id)
+            .maybeSingle()
+
+          if (journalEntry) {
+            setJournalExists(true)
+            setDateError(`A journal entry already exists for ${selectedDate}. Only one journal entry per date is allowed.`)
+          }
+        }
+      } catch (error) {
+        console.error("[v0] Error checking journal:", error)
+      } finally {
+        setCheckingDate(false)
+      }
+    }
+
+    checkJournalExists()
+  }, [selectedDate, supabase])
 
   const toggleDayTag = (tag: string) => {
     setDayTags((prev) => (prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]))
@@ -78,7 +108,25 @@ export default function NewJournalPage() {
   }
 
   const handleSave = async () => {
+    // Reset errors
+    setMoodError("")
+    setTagsError("")
+    setDateError("")
+
+    // Validate date
+    if (journalExists) {
+      setDateError(`A journal entry already exists for ${selectedDate}. Only one journal entry per date is allowed.`)
+      toast({
+        variant: "destructive",
+        title: "Journal Already Exists",
+        description: `A journal entry already exists for ${selectedDate}. Please select a different date or edit the existing entry.`,
+      })
+      return
+    }
+
+    // Validate mood
     if (!moodTag) {
+      setMoodError("Please select a mood for your day")
       toast({
         variant: "destructive",
         title: "Missing mood",
@@ -87,7 +135,9 @@ export default function NewJournalPage() {
       return
     }
 
+    // Validate tags
     if (dayTags.length === 0) {
+      setTagsError("Please select at least one day tag")
       toast({
         variant: "destructive",
         title: "Missing tags",
@@ -140,6 +190,17 @@ export default function NewJournalPage() {
         lifeDayId = newDay.id
       }
 
+      // Check again if journal exists (race condition protection)
+      const { data: existingJournal } = await supabase
+        .from("journal_entries")
+        .select("id")
+        .eq("life_day_id", lifeDayId)
+        .maybeSingle()
+
+      if (existingJournal) {
+        throw new Error(`A journal entry already exists for ${selectedDate}. Only one journal entry per date is allowed.`)
+      }
+
       // Create journal entry
       const { data: journalEntry, error: journalError } = await supabase
         .from("journal_entries")
@@ -151,7 +212,13 @@ export default function NewJournalPage() {
         .select()
         .single()
 
-      if (journalError) throw journalError
+      if (journalError) {
+        if (journalError.code === "23505") {
+          // Unique constraint violation
+          throw new Error(`A journal entry already exists for ${selectedDate}. Only one journal entry per date is allowed.`)
+        }
+        throw journalError
+      }
 
       // Upload photos
       if (photos.length > 0) {
@@ -180,13 +247,25 @@ export default function NewJournalPage() {
       })
 
       router.push("/journal")
-    } catch (error) {
+    } catch (error: any) {
       console.error("[v0] Error saving journal:", error)
+      const errorMessage = error?.message || "Failed to save journal entry"
+      
+      // Check if it's a duplicate entry error
+      if (errorMessage.includes("already exists") || error?.code === "23505") {
+        setDateError(errorMessage)
+        toast({
+          variant: "destructive",
+          title: "Journal Already Exists",
+          description: errorMessage,
+        })
+      } else {
       toast({
         variant: "destructive",
         title: "Error",
-        description: "Failed to save journal entry",
+          description: errorMessage,
       })
+      }
     } finally {
       setIsSaving(false)
     }
@@ -199,12 +278,34 @@ export default function NewJournalPage() {
           <h1 className="text-3xl font-bold tracking-tight">New Journal Entry</h1>
           <p className="text-muted-foreground">Reflect on your day</p>
         </div>
+        <div className="space-y-2">
         <input
           type="date"
           value={selectedDate}
-          onChange={(e) => setSelectedDate(e.target.value)}
-          className="rounded-md border border-input bg-background px-3 py-2 text-sm"
-        />
+            onChange={(e) => {
+              setSelectedDate(e.target.value)
+              setDateError("")
+            }}
+            disabled={isSaving || checkingDate}
+            className={`rounded-md border px-3 py-2 text-sm ${
+              dateError ? "border-destructive" : "border-input"
+            } ${journalExists ? "bg-muted cursor-not-allowed" : "bg-background"}`}
+          />
+          {checkingDate && (
+            <p className="text-xs text-muted-foreground">Checking date...</p>
+          )}
+          {dateError && (
+            <p className="text-xs text-destructive">{dateError}</p>
+          )}
+          {journalExists && (
+            <p className="text-xs text-destructive">
+              A journal already exists for this date.{" "}
+              <Link href={`/journal?date=${selectedDate}`} className="underline">
+                View existing entry
+              </Link>
+            </p>
+          )}
+        </div>
       </div>
 
       <Card>
@@ -233,8 +334,11 @@ export default function NewJournalPage() {
 
           <div className="space-y-2">
             <Label htmlFor="mood">Mood</Label>
-            <Select value={moodTag} onValueChange={setMoodTag}>
-              <SelectTrigger id="mood">
+            <Select value={moodTag} onValueChange={(value) => {
+              setMoodTag(value)
+              setMoodError("")
+            }}>
+              <SelectTrigger id="mood" className={moodError ? "border-destructive" : ""}>
                 <SelectValue placeholder="Select your mood" />
               </SelectTrigger>
               <SelectContent>
@@ -245,22 +349,31 @@ export default function NewJournalPage() {
                 ))}
               </SelectContent>
             </Select>
+            {moodError && (
+              <p className="text-xs text-destructive">{moodError}</p>
+            )}
           </div>
 
           <div className="space-y-2">
             <Label>Day Tags (select at least one)</Label>
-            <div className="flex flex-wrap gap-2">
+            <div className={`flex flex-wrap gap-2 p-3 border rounded-md min-h-[60px] ${tagsError ? "border-destructive" : ""}`}>
               {DAY_TAG_OPTIONS.map((tag) => (
                 <Badge
                   key={tag}
                   variant={dayTags.includes(tag) ? "default" : "outline"}
                   className="cursor-pointer capitalize"
-                  onClick={() => toggleDayTag(tag)}
+                  onClick={() => {
+                    toggleDayTag(tag)
+                    setTagsError("")
+                  }}
                 >
                   {tag}
                 </Badge>
               ))}
             </div>
+            {tagsError && (
+              <p className="text-xs text-destructive">{tagsError}</p>
+            )}
           </div>
         </CardContent>
       </Card>
@@ -346,5 +459,20 @@ export default function NewJournalPage() {
         </Button>
       </div>
     </div>
+  )
+}
+
+export default function NewJournalPage() {
+  return (
+    <Suspense fallback={
+      <div className="container mx-auto max-w-4xl p-4 md:p-6 space-y-6">
+        <div className="space-y-4">
+          <Skeleton className="h-48 w-full" />
+          <Skeleton className="h-48 w-full" />
+        </div>
+      </div>
+    }>
+      <NewJournalPageContent />
+    </Suspense>
   )
 }

@@ -176,11 +176,11 @@ export function validateMealTime(
     }
   }
 
-  // Morning meals must be after wake up
-  if (mealType === "breakfast" && !isAfterWakeUp(startTime, sleepData)) {
+  // Morning meals (breakfast, brunch) must be after wake up
+  if ((mealType === "breakfast" || mealType === "brunch") && !isAfterWakeUp(startTime, sleepData)) {
     return {
       isValid: false,
-      message: "Breakfast must be after wake up time",
+      message: `${mealType.charAt(0).toUpperCase() + mealType.slice(1)} must be after wake up time`,
     }
   }
 

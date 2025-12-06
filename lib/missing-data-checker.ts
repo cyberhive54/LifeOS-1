@@ -19,19 +19,30 @@ export function isAfter6AMISt(): boolean {
 }
 
 /**
- * Get yesterday's date
+ * Get yesterday's date in IST (GMT+5:30)
  */
 export function getYesterdayDate(): string {
-  const yesterday = new Date()
-  yesterday.setDate(yesterday.getDate() - 1)
-  return yesterday.toISOString().split("T")[0]
+  const now = new Date()
+  // Get current date in IST timezone
+  const istDate = new Date(now.toLocaleString("en-US", { timeZone: "Asia/Kolkata" }))
+  istDate.setDate(istDate.getDate() - 1)
+  const year = istDate.getFullYear()
+  const month = String(istDate.getMonth() + 1).padStart(2, "0")
+  const day = String(istDate.getDate()).padStart(2, "0")
+  return `${year}-${month}-${day}`
 }
 
 /**
- * Get today's date
+ * Get today's date in IST (GMT+5:30)
  */
 export function getTodayDate(): string {
-  return new Date().toISOString().split("T")[0]
+  const now = new Date()
+  // Get current date in IST timezone
+  const istDate = new Date(now.toLocaleString("en-US", { timeZone: "Asia/Kolkata" }))
+  const year = istDate.getFullYear()
+  const month = String(istDate.getMonth() + 1).padStart(2, "0")
+  const day = String(istDate.getDate()).padStart(2, "0")
+  return `${year}-${month}-${day}`
 }
 
 /**

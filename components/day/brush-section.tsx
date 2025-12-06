@@ -6,9 +6,10 @@ import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
-import { Sparkles } from "lucide-react"
+import { Sparkles, CheckCircle2, Edit } from "lucide-react"
 import { validateSleepFilled, validateMorningBrush } from "@/lib/daily-log-validation"
 import { useToast } from "@/hooks/use-toast"
+import { Badge } from "@/components/ui/badge"
 
 type LifeDay = {
   brush_morning_done: boolean
@@ -39,7 +40,12 @@ export function BrushSection({
   const [morningTime, setMorningTime] = useState("")
   const [nightDone, setNightDone] = useState(false)
   const [nightTime, setNightTime] = useState("")
+  const [error, setError] = useState("")
+  const [isEditing, setIsEditing] = useState(false)
   const { toast } = useToast()
+  
+  // Check if brush data is already saved
+  const isSaved = (data?.brush_morning_done || data?.brush_night_done) && !isEditing
 
   useEffect(() => {
     if (data) {
@@ -51,10 +57,13 @@ export function BrushSection({
   }, [data])
 
   const handleSave = async () => {
+    setError("") // Clear previous errors
+
     // Validate sleep is filled
     if (sleepData) {
       const sleepCheck = validateSleepFilled(sleepData)
       if (!sleepCheck.isValid) {
+        setError(sleepCheck.message)
         toast({
           variant: "destructive",
           title: "Validation Error",
@@ -63,11 +72,17 @@ export function BrushSection({
         return
       }
 
-      // Validate morning brush time
-      if (morningDone && morningTime) {
+      // Validate morning brush time only if it's being changed or is new
+      // Check if morning brush data has changed from saved data
+      const morningBrushChanged = 
+        morningDone !== data?.brush_morning_done || 
+        morningTime !== (data?.brush_morning_time || "")
+      
+      if (morningDone && morningTime && morningBrushChanged) {
         const timeStr = `${new Date().toISOString().split("T")[0]}T${morningTime}:00`
         const validation = validateMorningBrush(timeStr, sleepData)
         if (!validation.isValid) {
+          setError(validation.message)
           toast({
             variant: "destructive",
             title: "Validation Error",
@@ -86,18 +101,42 @@ export function BrushSection({
       brush_night_time: nightTime || null,
       brush_night_on_time: null,
     })
+    
+    setIsEditing(false) // Exit edit mode after saving
   }
+  
+  const handleEdit = () => {
+    setIsEditing(true)
+    setError("")
+  }
+  
+  // Reset edit mode when data changes
+  useEffect(() => {
+    if (data?.brush_morning_done || data?.brush_night_done) {
+      setIsEditing(false)
+    }
+  }, [data?.brush_morning_done, data?.brush_night_done])
 
   return (
     <Card>
       <CardHeader>
-        <div className="flex items-center gap-2">
-          <Sparkles className="h-5 w-5 text-primary" />
-          <CardTitle>Brush Teeth</CardTitle>
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-5 w-5 text-primary" />
+            <CardTitle>Brush Teeth</CardTitle>
+            {isSaved && (
+              <Badge variant="outline" className="gap-1">
+                <CheckCircle2 className="h-3 w-3 text-green-500" />
+                Saved
+              </Badge>
+            )}
+          </div>
         </div>
         <CardDescription>Track your dental hygiene</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        {error && <div className="text-sm text-destructive bg-destructive/10 p-2 rounded">{error}</div>}
+        
         <div className="space-y-4">
           <div className="flex items-center justify-between rounded-lg border border-border p-4">
             <div className="space-y-1">
@@ -106,7 +145,7 @@ export function BrushSection({
               </Label>
               <p className="text-sm text-muted-foreground">Did you brush in the morning?</p>
             </div>
-            <Switch id="morning-brush" checked={morningDone} onCheckedChange={setMorningDone} />
+            <Switch id="morning-brush" checked={morningDone} onCheckedChange={setMorningDone} disabled={isSaved} />
           </div>
           {morningDone && (
             <div className="space-y-2">
@@ -115,7 +154,11 @@ export function BrushSection({
                 id="morning-time"
                 type="time"
                 value={morningTime}
-                onChange={(e) => setMorningTime(e.target.value)}
+                onChange={(e) => {
+                  setMorningTime(e.target.value)
+                  setError("") // Clear error when user changes time
+                }}
+                disabled={isSaved}
               />
             </div>
           )}
@@ -129,19 +172,32 @@ export function BrushSection({
               </Label>
               <p className="text-sm text-muted-foreground">Did you brush at night?</p>
             </div>
-            <Switch id="night-brush" checked={nightDone} onCheckedChange={setNightDone} />
+            <Switch id="night-brush" checked={nightDone} onCheckedChange={setNightDone} disabled={isSaved} />
           </div>
           {nightDone && (
             <div className="space-y-2">
               <Label htmlFor="night-time">Night Time</Label>
-              <Input id="night-time" type="time" value={nightTime} onChange={(e) => setNightTime(e.target.value)} />
+              <Input 
+                id="night-time" 
+                type="time" 
+                value={nightTime} 
+                onChange={(e) => setNightTime(e.target.value)} 
+                disabled={isSaved}
+              />
             </div>
           )}
         </div>
 
-        <Button onClick={handleSave} disabled={isSaving} className="w-full">
-          {isSaving ? "Saving..." : "Save Brush Data"}
-        </Button>
+        {isSaved ? (
+          <Button onClick={handleEdit} variant="outline" className="w-full">
+            <Edit className="mr-2 h-4 w-4" />
+            Edit Brush Data
+          </Button>
+        ) : (
+          <Button onClick={handleSave} disabled={isSaving} className="w-full">
+            {isSaving ? "Saving..." : "Save Brush Data"}
+          </Button>
+        )}
       </CardContent>
     </Card>
   )

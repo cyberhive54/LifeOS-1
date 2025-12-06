@@ -46,7 +46,11 @@ export function CollapsibleSidebar() {
         isCollapsed && !isHovered ? "w-20" : "w-64",
       )}
       onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
+      onMouseLeave={() => {
+        setIsHovered(false)
+        // Always collapse when mouse leaves, even if manually expanded
+        setIsCollapsed(true)
+      }}
     >
       {/* Header */}
       <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-4">
