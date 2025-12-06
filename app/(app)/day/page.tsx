@@ -1,16 +1,16 @@
 "use client"
 
-import { useEffect, useState, Suspense, useMemo } from "react"
-import { useSearchParams } from "next/navigation"
+import { useEffect, useState, Suspense, useMemo, useCallback, useRef } from "react"
+import { useSearchParams, useRouter, usePathname } from "next/navigation"
 import { createClient } from "@/lib/supabase/client"
 import { useToast } from "@/hooks/use-toast"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Calendar } from "lucide-react"
-import { MissingDataModal } from "@/components/day/missing-data-modal"
-import { checkMissingDataAlert, getModalStatus, getTodayDate } from "@/lib/missing-data-checker"
+import { getTodayDate } from "@/lib/missing-data-checker"
 import { DEFAULT_DAY_PAGE_CONFIG } from "@/lib/day-page-config"
 import { renderSection } from "@/lib/day-section-components"
+import { formatDateToUrl, parseDateFromUrl } from "@/lib/url-date-utils"
 
 type LifeDay = {
   id: string
@@ -48,6 +48,8 @@ type LifeDay = {
 }
 
 function DayPageContent() {
+  const router = useRouter()
+  const pathname = usePathname()
   const searchParams = useSearchParams()
   const [selectedDate, setSelectedDate] = useState<string>(getTodayDate())
   const [lifeDayData, setLifeDayData] = useState<LifeDay | null>(null)
@@ -60,31 +62,95 @@ function DayPageContent() {
   // Memoize config for performance
   const pageConfig = useMemo(() => DEFAULT_DAY_PAGE_CONFIG, [])
   const [highlightedSection, setHighlightedSection] = useState<string | null>(null)
-  const [missingDataAlert, setMissingDataAlert] = useState<any>(null)
-  const [showMissingModal, setShowMissingModal] = useState(false)
   const { toast } = useToast()
   const supabase = createClient()
+  const isUpdatingFromURL = useRef(false)
 
+  // Update URL when date, tab, or section changes
+  const updateURL = useCallback((updates: { date?: string; tab?: string; section?: string | null }) => {
+    if (isUpdatingFromURL.current) return // Don't update URL if we're reading from it
+    
+    const params = new URLSearchParams(searchParams.toString())
+    
+    if (updates.date !== undefined) {
+      if (updates.date) {
+        const urlDate = formatDateToUrl(updates.date)
+        if (urlDate) {
+          params.set("date", urlDate)
+        } else {
+          params.delete("date")
+        }
+      } else {
+        params.delete("date")
+      }
+    }
+    
+    if (updates.tab !== undefined) {
+      if (updates.tab && updates.tab !== defaultTab) {
+        params.set("tab", updates.tab)
+      } else {
+        params.delete("tab")
+      }
+    }
+    
+    if (updates.section !== undefined) {
+      if (updates.section) {
+        params.set("section", updates.section)
+      } else {
+        params.delete("section")
+      }
+    }
+    
+    const newURL = params.toString() ? `${pathname}?${params.toString()}` : pathname
+    router.replace(newURL, { scroll: false })
+  }, [searchParams, pathname, router, defaultTab])
+
+  // Read URL params on mount and when URL changes
   useEffect(() => {
+    isUpdatingFromURL.current = true
+    
     const dateParam = searchParams.get("date")
     const tabParam = searchParams.get("tab")
     const sectionParam = searchParams.get("section")
 
+    // Parse date from URL (supports DD-MM-YYYY format)
     if (dateParam && dateParam !== "today" && dateParam !== "default") {
-      setSelectedDate(dateParam)
+      const parsedDate = parseDateFromUrl(dateParam)
+      if (parsedDate) {
+        // Always update date from URL, even if we're already on /day page
+        // This ensures date changes when Fill Data is clicked from modal
+        setSelectedDate(parsedDate)
+      } else {
+        // Invalid date format - use today as fallback
+        setSelectedDate(getTodayDate())
+      }
+    } else if (!dateParam) {
+      // No date param - use today as default
+      const today = getTodayDate()
+      setSelectedDate(today)
     }
 
     if (tabParam) {
-      setActiveTab(tabParam)
+      setActiveTab((prevTab) => tabParam !== prevTab ? tabParam : prevTab)
     }
 
     if (sectionParam) {
-      setHighlightedSection(sectionParam)
-      // Scroll to section after a delay to ensure tab content is rendered
-      // If tab is also changing, wait longer for tab content to render
-      const delay = tabParam ? 800 : 500
-      setTimeout(() => scrollToSection(sectionParam), delay)
+      setHighlightedSection((prevSection) => {
+        if (sectionParam !== prevSection) {
+          // Scroll to section after a delay to ensure tab content is rendered
+          // If tab is also changing, wait longer for tab content to render
+          const delay = tabParam ? 800 : 500
+          setTimeout(() => scrollToSection(sectionParam), delay)
+          return sectionParam
+        }
+        return prevSection
+      })
     }
+    
+    // Reset flag after a short delay
+    setTimeout(() => {
+      isUpdatingFromURL.current = false
+    }, 100)
   }, [searchParams])
 
   const scrollToSection = (sectionId: string) => {
@@ -100,29 +166,7 @@ function DayPageContent() {
 
   useEffect(() => {
     loadLifeDayData()
-    checkAndShowMissingDataModal()
   }, [selectedDate])
-
-  const checkAndShowMissingDataModal = async () => {
-    try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
-      if (!user) return
-
-      const alert = await checkMissingDataAlert(user.id)
-
-      if (alert) {
-        const status = getModalStatus(alert.date)
-        if (!status.skipped) {
-          setMissingDataAlert(alert)
-          setShowMissingModal(true)
-        }
-      }
-    } catch (error) {
-      console.error("[v0] Error checking missing data:", error)
-    }
-  }
 
   const loadLifeDayData = async () => {
     setIsLoading(true)
@@ -217,7 +261,11 @@ function DayPageContent() {
           <input
             type="date"
             value={selectedDate}
-            onChange={(e) => setSelectedDate(e.target.value)}
+            onChange={(e) => {
+              const newDate = e.target.value
+              setSelectedDate(newDate)
+              updateURL({ date: newDate })
+            }}
             className="rounded-md border border-input bg-background px-3 py-2 text-sm"
           />
           <Calendar className="h-5 w-5 text-muted-foreground" />
@@ -231,7 +279,14 @@ function DayPageContent() {
           <Skeleton className="h-48 w-full" />
         </div>
       ) : (
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
+        <Tabs 
+          value={activeTab} 
+          onValueChange={(value) => {
+            setActiveTab(value)
+            updateURL({ tab: value })
+          }} 
+          className="space-y-4"
+        >
           <TabsList 
             className="grid w-full" 
             style={{ gridTemplateColumns: `repeat(${pageConfig.tabs.length}, minmax(0, 1fr))` }}
@@ -266,8 +321,6 @@ function DayPageContent() {
           ))}
         </Tabs>
       )}
-
-      <MissingDataModal alert={missingDataAlert} isOpen={showMissingModal} onClose={() => setShowMissingModal(false)} />
     </div>
   )
 }

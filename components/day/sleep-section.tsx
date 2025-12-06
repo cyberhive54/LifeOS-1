@@ -30,10 +30,10 @@ export function SleepSection({
 }) {
   const { setSaving, setSaveSuccess } = useGlobalModal()
   const [sleepStartDate, setSleepStartDate] = useState("")
-  const [sleepStartHour, setSleepStartHour] = useState("22")
-  const [sleepStartMin, setSleepStartMin] = useState("00")
-  const [wakeHour, setWakeHour] = useState("06")
-  const [wakeMin, setWakeMin] = useState("00")
+  const [sleepStartHour, setSleepStartHour] = useState("")
+  const [sleepStartMin, setSleepStartMin] = useState("")
+  const [wakeHour, setWakeHour] = useState("")
+  const [wakeMin, setWakeMin] = useState("")
   const [error, setError] = useState("")
   const [isEditing, setIsEditing] = useState(false)
   
@@ -79,14 +79,20 @@ export function SleepSection({
         setSleepStartDate(selectedDateStr)
       }
     } else {
-      // If no existing data, default to selected date
+      // If no existing data, default to selected date, but leave times empty
       setSleepStartDate(selectedDateStr)
+      setSleepStartHour("")
+      setSleepStartMin("")
     }
     
     if (data?.sleep_end) {
       const endDate = new Date(data.sleep_end)
       setWakeHour(String(endDate.getHours()).padStart(2, "0"))
       setWakeMin(String(endDate.getMinutes()).padStart(2, "0"))
+    } else {
+      // If no existing data, leave times empty
+      setWakeHour("")
+      setWakeMin("")
     }
   }, [data, selectedDateStr, yesterdayStr])
 
@@ -148,6 +154,18 @@ export function SleepSection({
     // Validate sleep start date is only yesterday or selected date
     if (sleepStartDate !== selectedDateStr && sleepStartDate !== yesterdayStr) {
       setError(`Sleep start date must be ${yesterdayStr} (yesterday) or ${selectedDateStr} (selected date)`)
+      return
+    }
+
+    // Validate that sleep start time is filled
+    if (!sleepStartHour || !sleepStartMin) {
+      setError("Please enter sleep start time")
+      return
+    }
+
+    // Validate that wake time is filled
+    if (!wakeHour || !wakeMin) {
+      setError("Please enter wake time")
       return
     }
 

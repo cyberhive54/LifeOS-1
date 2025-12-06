@@ -2,8 +2,10 @@
 
 import type React from "react"
 
-import { useEffect, useState } from "react"
+import { useEffect, useState, useCallback, Suspense, useRef } from "react"
+import { useSearchParams, useRouter, usePathname } from "next/navigation"
 import { createBrowserClient } from "@/lib/supabase/client"
+import { APP_CATEGORIES, getCategoryDisplayName, validateOrDefaultCategory } from "@/lib/app-category-config"
 import { useToast } from "@/hooks/use-toast"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -11,7 +13,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Badge } from "@/components/ui/badge"
-import { Trash2, Plus, Edit2, Check, X, Smartphone, Star, Upload, Link2 } from "lucide-react"
+import { Trash2, Plus, Edit2, Check, X, Smartphone, Star, Upload, Link2, Search } from "lucide-react"
 import { Switch } from "@/components/ui/switch"
 import {
   AlertDialog,
@@ -47,7 +49,7 @@ type BulkAppInput = {
   icon_file?: File | null
 }
 
-export default function AppsPage() {
+function AppsPageContent() {
   const [apps, setApps] = useState<App[]>([])
   const [loading, setLoading] = useState(true)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -86,6 +88,141 @@ export default function AppsPage() {
 
   const { toast } = useToast()
   const supabase = createBrowserClient()
+  const router = useRouter()
+  const pathname = usePathname()
+  const searchParams = useSearchParams()
+
+  // Search, filter, and sort state (initialized from URL)
+  const [searchQuery, setSearchQuery] = useState("")
+  const [categoryFilter, setCategoryFilter] = useState<string>("all")
+  const [statusFilter, setStatusFilter] = useState<string>("all")
+  const [sortBy, setSortBy] = useState<string>("name-asc")
+
+  // Update URL when filters change
+  const updateURLParams = useCallback(
+    (updates: { search?: string; category?: string; status?: string; sort?: string }) => {
+      const params = new URLSearchParams(searchParams.toString())
+
+      if (updates.search !== undefined) {
+        if (updates.search) {
+          params.set("search", updates.search)
+        } else {
+          params.delete("search")
+        }
+      }
+
+      if (updates.category !== undefined) {
+        if (updates.category && updates.category !== "all") {
+          params.set("category", updates.category)
+        } else {
+          params.delete("category")
+        }
+      }
+
+      if (updates.status !== undefined) {
+        if (updates.status && updates.status !== "all") {
+          params.set("status", updates.status)
+        } else {
+          params.delete("status")
+        }
+      }
+
+      if (updates.sort !== undefined) {
+        if (updates.sort && updates.sort !== "name-asc") {
+          params.set("sort", updates.sort)
+        } else {
+          params.delete("sort")
+        }
+      }
+
+      const newUrl = params.toString() ? `${pathname}?${params.toString()}` : pathname
+      router.replace(newUrl, { scroll: false })
+    },
+    [searchParams, pathname, router],
+  )
+
+  // Track if we're updating URL to avoid circular updates
+  const isUpdatingURL = useRef(false)
+
+  // Initialize state from URL params (supports browser back/forward)
+  useEffect(() => {
+    if (isUpdatingURL.current) {
+      isUpdatingURL.current = false
+      return
+    }
+
+    const search = searchParams.get("search") || ""
+    const category = searchParams.get("category") || "all"
+    const status = searchParams.get("status") || "all"
+    const sort = searchParams.get("sort") || "name-asc"
+
+    setSearchQuery(search)
+    setCategoryFilter(category)
+    setStatusFilter(status)
+    setSortBy(sort)
+  }, [searchParams])
+
+  // Update updateURLParams to set the flag
+  const updateURLParamsWithFlag = useCallback(
+    (updates: { search?: string; category?: string; status?: string; sort?: string }) => {
+      isUpdatingURL.current = true
+      updateURLParams(updates)
+    },
+    [updateURLParams],
+  )
+
+  // Debounced search - update state immediately, URL after delay
+  const searchDebounceTimer = useRef<NodeJS.Timeout | null>(null)
+
+  const handleSearchChange = useCallback(
+    (value: string) => {
+      setSearchQuery(value)
+      
+      // Clear existing timer
+      if (searchDebounceTimer.current) {
+        clearTimeout(searchDebounceTimer.current)
+      }
+      
+      // Set new timer to update URL after 500ms
+      searchDebounceTimer.current = setTimeout(() => {
+        updateURLParamsWithFlag({ search: value })
+      }, 500)
+    },
+    [updateURLParamsWithFlag],
+  )
+
+  // Cleanup timer on unmount
+  useEffect(() => {
+    return () => {
+      if (searchDebounceTimer.current) {
+        clearTimeout(searchDebounceTimer.current)
+      }
+    }
+  }, [])
+
+  const handleCategoryFilterChange = useCallback(
+    (value: string) => {
+      setCategoryFilter(value)
+      updateURLParamsWithFlag({ category: value })
+    },
+    [updateURLParamsWithFlag],
+  )
+
+  const handleStatusFilterChange = useCallback(
+    (value: string) => {
+      setStatusFilter(value)
+      updateURLParamsWithFlag({ status: value })
+    },
+    [updateURLParamsWithFlag],
+  )
+
+  const handleSortChange = useCallback(
+    (value: string) => {
+      setSortBy(value)
+      updateURLParamsWithFlag({ sort: value })
+    },
+    [updateURLParamsWithFlag],
+  )
 
   useEffect(() => {
     fetchApps()
@@ -103,11 +240,42 @@ export default function AppsPage() {
         .from("android_tracked_apps")
         .select("*")
         .eq("user_id", user.id)
-        .order("is_default_tracking", { ascending: false })
-        .order("app_name", { ascending: true })
+        .order("created_at", { ascending: false })
 
       if (error) throw error
-      setApps(data || [])
+
+      // Validate and auto-fix invalid categories
+      const appsToUpdate: Array<{ id: string; category: string }> = []
+      const validatedApps = (data || []).map((app) => {
+        const validatedCategory = validateOrDefaultCategory(app.category)
+        
+        // If category was invalid and needs to be changed
+        if (app.category !== validatedCategory) {
+          appsToUpdate.push({ id: app.id, category: validatedCategory })
+          return { ...app, category: validatedCategory }
+        }
+        
+        return app
+      })
+
+      // Update apps with invalid categories in database
+      if (appsToUpdate.length > 0) {
+        await Promise.all(
+          appsToUpdate.map(({ id, category }) =>
+            supabase
+              .from("android_tracked_apps")
+              .update({ category })
+              .eq("id", id)
+          )
+        )
+
+        toast({
+          title: "Categories Updated",
+          description: `${appsToUpdate.length} app(s) automatically reassigned to "other" category`,
+        })
+      }
+
+      setApps(validatedApps)
     } catch (error) {
       console.error("Error fetching apps:", error)
       toast({
@@ -119,6 +287,62 @@ export default function AppsPage() {
       setLoading(false)
     }
   }
+
+  // Get categories: config categories + any additional categories used by existing apps
+  const existingAppCategories = Array.from(new Set(apps.map((app) => app.category).filter(Boolean)))
+  const allCategories = [
+    ...new Set([...APP_CATEGORIES.map((cat) => cat as string), ...existingAppCategories]),
+  ] as string[]
+  const categories = ["all", ...allCategories]
+
+  // Filter and sort apps
+  const filteredAndSortedApps = (() => {
+    let filtered = [...apps]
+
+    // Apply search filter (app_name and package_name)
+    if (searchQuery.trim()) {
+      const query = searchQuery.toLowerCase().trim()
+      filtered = filtered.filter(
+        (app) =>
+          app.app_name.toLowerCase().includes(query) ||
+          (app.package_name && app.package_name.toLowerCase().includes(query)),
+      )
+    }
+
+    // Apply category filter
+    if (categoryFilter !== "all") {
+      filtered = filtered.filter((app) => app.category === categoryFilter)
+    }
+
+    // Apply status filter
+    if (statusFilter === "active") {
+      filtered = filtered.filter((app) => app.is_active)
+    } else if (statusFilter === "inactive") {
+      filtered = filtered.filter((app) => !app.is_active)
+    } else if (statusFilter === "default") {
+      filtered = filtered.filter((app) => app.is_default_tracking)
+    } else if (statusFilter === "not-default") {
+      filtered = filtered.filter((app) => !app.is_default_tracking)
+    }
+
+    // Apply sorting
+    const sorted = [...filtered].sort((a, b) => {
+      switch (sortBy) {
+        case "name-asc":
+          return a.app_name.localeCompare(b.app_name)
+        case "name-desc":
+          return b.app_name.localeCompare(a.app_name)
+        case "latest":
+          return new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+        case "oldest":
+          return new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+        default:
+          return 0
+      }
+    })
+
+    return sorted
+  })()
 
   async function uploadIconFile(file: File): Promise<string | null> {
     try {
@@ -193,11 +417,14 @@ export default function AppsPage() {
         }
       }
 
+      // Validate category before saving
+      const validatedCategory = validateOrDefaultCategory(newApp.category)
+
       const { error } = await supabase.from("android_tracked_apps").insert({
         user_id: user.id,
         app_name: newApp.app_name.trim(),
         package_name: newApp.package_name.trim() || null,
-        category: newApp.category,
+        category: validatedCategory,
         icon_url: finalIconUrl,
         is_active: true,
         is_default_tracking: newApp.is_default_tracking,
@@ -270,11 +497,14 @@ export default function AppsPage() {
             }
           }
 
+          // Validate category before saving
+          const validatedCategory = validateOrDefaultCategory(app.category)
+
           return {
             user_id: user.id,
             app_name: app.app_name.trim(),
             package_name: app.package_name.trim() || null,
-            category: app.category,
+            category: validatedCategory,
             icon_url: iconUrl,
             is_active: true,
             is_default_tracking: app.is_default_tracking,
@@ -323,12 +553,15 @@ export default function AppsPage() {
         }
       }
 
+      // Validate category before updating
+      const validatedCategory = validateOrDefaultCategory(editData.category)
+
       const { error } = await supabase
         .from("android_tracked_apps")
         .update({
           app_name: editData.app_name.trim(),
           package_name: editData.package_name.trim() || null,
-          category: editData.category,
+          category: validatedCategory,
           icon_url: finalIconUrl,
           is_default_tracking: editData.is_default_tracking,
         })
@@ -593,16 +826,11 @@ export default function AppsPage() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="social">Social</SelectItem>
-                    <SelectItem value="productivity">Productivity</SelectItem>
-                    <SelectItem value="entertainment">Entertainment</SelectItem>
-                    <SelectItem value="education">Education</SelectItem>
-                    <SelectItem value="shopping">Shopping</SelectItem>
-                    <SelectItem value="news">News</SelectItem>
-                    <SelectItem value="health">Health & Fitness</SelectItem>
-                    <SelectItem value="gaming">Gaming</SelectItem>
-                    <SelectItem value="communication">Communication</SelectItem>
-                    <SelectItem value="other">Other</SelectItem>
+                    {APP_CATEGORIES.map((category) => (
+                      <SelectItem key={category} value={category}>
+                        {getCategoryDisplayName(category)}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
@@ -719,16 +947,11 @@ export default function AppsPage() {
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="social">Social</SelectItem>
-                        <SelectItem value="productivity">Productivity</SelectItem>
-                        <SelectItem value="entertainment">Entertainment</SelectItem>
-                        <SelectItem value="education">Education</SelectItem>
-                        <SelectItem value="shopping">Shopping</SelectItem>
-                        <SelectItem value="news">News</SelectItem>
-                        <SelectItem value="health">Health & Fitness</SelectItem>
-                        <SelectItem value="gaming">Gaming</SelectItem>
-                        <SelectItem value="communication">Communication</SelectItem>
-                        <SelectItem value="other">Other</SelectItem>
+                        {APP_CATEGORIES.map((category, index) => (
+                          <SelectItem key={`${category}-${index}`} value={category}>
+                            {getCategoryDisplayName(category)}
+                          </SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
                   </div>
@@ -839,7 +1062,7 @@ export default function AppsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Tracked Apps ({apps.length})</CardTitle>
+          <CardTitle>Tracked Apps ({filteredAndSortedApps.length} of {apps.length})</CardTitle>
           <CardDescription>Your list of monitored Android applications</CardDescription>
         </CardHeader>
         <CardContent>
@@ -851,8 +1074,86 @@ export default function AppsPage() {
               <p>No apps tracked yet. Add your first app to get started.</p>
             </div>
           ) : (
-            <div className="space-y-2">
-              {apps.map((app) => (
+            <>
+              {/* Search, Filter, and Sort Controls */}
+              <div className="space-y-4 mb-6">
+                {/* Search */}
+                <div className="relative">
+                  <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                  <Input
+                    placeholder="Search by app name or package name..."
+                    value={searchQuery}
+                    onChange={(e) => handleSearchChange(e.target.value)}
+                    className="pl-9"
+                  />
+                </div>
+
+                {/* Filters and Sort */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {/* Category Filter */}
+                  <div className="space-y-2">
+                    <Label htmlFor="category-filter">Filter by Category</Label>
+                    <Select value={categoryFilter} onValueChange={handleCategoryFilterChange}>
+                      <SelectTrigger id="category-filter">
+                        <SelectValue placeholder="All Categories" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">All Categories</SelectItem>
+                        {categories
+                          .filter((cat) => cat !== "all")
+                          .map((category) => (
+                            <SelectItem key={category} value={category}>
+                              {getCategoryDisplayName(category)}
+                            </SelectItem>
+                          ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  {/* Status Filter */}
+                  <div className="space-y-2">
+                    <Label htmlFor="status-filter">Filter by Status</Label>
+                    <Select value={statusFilter} onValueChange={handleStatusFilterChange}>
+                      <SelectTrigger id="status-filter">
+                        <SelectValue placeholder="All Status" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">All</SelectItem>
+                        <SelectItem value="active">Active</SelectItem>
+                        <SelectItem value="inactive">Inactive</SelectItem>
+                        <SelectItem value="default">Default Tracking</SelectItem>
+                        <SelectItem value="not-default">Not Default Tracking</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  {/* Sort */}
+                  <div className="space-y-2">
+                    <Label htmlFor="sort-by">Sort By</Label>
+                    <Select value={sortBy} onValueChange={handleSortChange}>
+                      <SelectTrigger id="sort-by">
+                        <SelectValue placeholder="Sort by..." />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="name-asc">Name (A → Z)</SelectItem>
+                        <SelectItem value="name-desc">Name (Z → A)</SelectItem>
+                        <SelectItem value="latest">Latest Added</SelectItem>
+                        <SelectItem value="oldest">Oldest Added</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              </div>
+
+              {/* Apps List */}
+              {filteredAndSortedApps.length === 0 ? (
+                <div className="text-center py-8 text-muted-foreground">
+                  <Smartphone className="mx-auto h-12 w-12 mb-2 opacity-50" />
+                  <p>No apps found matching your filters.</p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {filteredAndSortedApps.map((app) => (
                 <div
                   key={app.id}
                   className="flex items-center justify-between p-3 rounded-lg border bg-card hover:bg-accent/50 transition-colors"
@@ -878,16 +1179,11 @@ export default function AppsPage() {
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="social">Social</SelectItem>
-                            <SelectItem value="productivity">Productivity</SelectItem>
-                            <SelectItem value="entertainment">Entertainment</SelectItem>
-                            <SelectItem value="education">Education</SelectItem>
-                            <SelectItem value="shopping">Shopping</SelectItem>
-                            <SelectItem value="news">News</SelectItem>
-                            <SelectItem value="health">Health & Fitness</SelectItem>
-                            <SelectItem value="gaming">Gaming</SelectItem>
-                            <SelectItem value="communication">Communication</SelectItem>
-                            <SelectItem value="other">Other</SelectItem>
+                            {APP_CATEGORIES.map((category) => (
+                              <SelectItem key={category} value={category}>
+                                {getCategoryDisplayName(category)}
+                              </SelectItem>
+                            ))}
                           </SelectContent>
                         </Select>
 
@@ -974,8 +1270,8 @@ export default function AppsPage() {
                           )}
                           <div className="flex gap-2 mt-1">
                             {app.category && (
-                              <Badge variant="secondary" className="text-xs capitalize">
-                                {app.category}
+                              <Badge variant="secondary" className="text-xs">
+                                {getCategoryDisplayName(app.category)}
                               </Badge>
                             )}
                             <Badge variant={app.is_active ? "default" : "outline"} className="text-xs">
@@ -999,7 +1295,9 @@ export default function AppsPage() {
                   )}
                 </div>
               ))}
-            </div>
+                </div>
+              )}
+            </>
           )}
         </CardContent>
       </Card>
@@ -1025,5 +1323,19 @@ export default function AppsPage() {
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  )
+}
+
+export default function AppsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="container mx-auto max-w-6xl p-4 md:p-6 space-y-6">
+          <div className="text-center py-8 text-muted-foreground">Loading apps...</div>
+        </div>
+      }
+    >
+      <AppsPageContent />
+    </Suspense>
   )
 }

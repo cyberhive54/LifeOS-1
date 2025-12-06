@@ -1,10 +1,9 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { useRouter } from "next/navigation"
 import {
   AlertDialog,
-  AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogHeader,
@@ -16,6 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Badge } from "@/components/ui/badge"
 import { AlertCircle } from "lucide-react"
 import { type MissingDataAlert, setModalStatus } from "@/lib/missing-data-checker"
+import { formatDateToUrl } from "@/lib/url-date-utils"
 
 interface MissingDataModalProps {
   alert: MissingDataAlert | null
@@ -26,26 +26,62 @@ interface MissingDataModalProps {
 export function MissingDataModal({ alert, isOpen, onClose }: MissingDataModalProps) {
   const router = useRouter()
   const [remindMinutes, setRemindMinutes] = useState("30")
+  const [skipCooldown, setSkipCooldown] = useState(10)
+  const [canSkip, setCanSkip] = useState(false)
+
+  // 10-second cooldown for skip button
+  useEffect(() => {
+    if (isOpen && alert) {
+      setCanSkip(false)
+      setSkipCooldown(10)
+      
+      const interval = setInterval(() => {
+        setSkipCooldown((prev) => {
+          if (prev <= 1) {
+            setCanSkip(true)
+            clearInterval(interval)
+            return 0
+          }
+          return prev - 1
+        })
+      }, 1000)
+
+      return () => clearInterval(interval)
+    }
+  }, [isOpen, alert])
 
   if (!alert) return null
 
   const fieldLabels: Record<string, { label: string; tab: string; section?: string }> = {
     sleep: { label: "Sleep", tab: "basics", section: "sleep" },
-    brush_morning: { label: "Morning Brush", tab: "basics", section: "brush" },
-    brush_night: { label: "Night Brush", tab: "basics", section: "brush" },
   }
 
   const handleFillData = (field: string) => {
+    // Close modal immediately
+    onClose()
+    
+    // Set a short skip cooldown (2 minutes) to prevent modal from reopening immediately
+    // This gives user time to actually fill the data
+    setModalStatus(alert.date, "skip", 2)
+    
     const config = fieldLabels[field]
     const params = new URLSearchParams()
     params.append("tab", config.tab)
     if (config.section) {
       params.append("section", config.section)
     }
-    params.append("date", alert.date)
+    
+    // Convert date from YYYY-MM-DD to DD-MM-YYYY format for URL
+    const urlDate = formatDateToUrl(alert.date)
+    if (urlDate) {
+      params.append("date", urlDate)
+    }
 
-    router.push(`/day?${params.toString()}`)
-    onClose()
+    // Navigate to day page (or stay if already there)
+    // Use push to ensure URL change is detected even when already on /day page
+    setTimeout(() => {
+      router.push(`/day?${params.toString()}`)
+    }, 100)
   }
 
   const handleRemindLater = () => {
@@ -54,12 +90,13 @@ export function MissingDataModal({ alert, isOpen, onClose }: MissingDataModalPro
   }
 
   const handleSkip = () => {
-    setModalStatus(alert.date, "skip")
+    // Set skip status with 5-minute cooldown (300 seconds)
+    setModalStatus(alert.date, "skip", 5)
     onClose()
   }
 
   return (
-    <AlertDialog open={isOpen} onOpenChange={onClose}>
+    <AlertDialog open={isOpen} onOpenChange={() => {}}>
       <AlertDialogContent className="max-w-md">
         <AlertDialogHeader>
           <div className="flex items-start gap-2">
@@ -111,13 +148,17 @@ export function MissingDataModal({ alert, isOpen, onClose }: MissingDataModalPro
         </div>
 
         <AlertDialogFooter className="gap-2 flex-col sm:flex-row">
-          <Button variant="outline" onClick={handleSkip} className="w-full sm:w-auto bg-transparent">
-            Skip
+          <Button 
+            variant="outline" 
+            onClick={handleSkip} 
+            disabled={!canSkip}
+            className="w-full sm:w-auto bg-transparent"
+          >
+            {canSkip ? "Skip" : `Skip (${skipCooldown}s)`}
           </Button>
           <Button variant="outline" onClick={handleRemindLater} className="w-full sm:w-auto bg-transparent">
             Remind Later
           </Button>
-          <AlertDialogCancel className="sm:col-start-2">Close</AlertDialogCancel>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

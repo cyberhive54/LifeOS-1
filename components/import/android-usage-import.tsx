@@ -121,7 +121,10 @@ export function AndroidUsageImport() {
 
       // Import apps and data
       for (const app of importData.apps) {
-        // Check if app is tracked
+        // Get or create tracked app and obtain its app_id
+        let appId: string
+        
+        // Check if app is already tracked
         const { data: trackedApp } = await supabase
           .from("android_tracked_apps")
           .select("id")
@@ -129,38 +132,60 @@ export function AndroidUsageImport() {
           .eq("app_name", app.name)
           .single()
 
-        if (!trackedApp) {
-          // Add to tracked apps
-          await supabase.from("android_tracked_apps").insert({
-            user_id: user.id,
-            app_name: app.name,
-          })
+        if (trackedApp) {
+          appId = trackedApp.id
+        } else {
+          // Create new tracked app and get its id
+          const { data: newApp, error: insertError } = await supabase
+            .from("android_tracked_apps")
+            .insert({
+              user_id: user.id,
+              app_name: app.name,
+            })
+            .select("id")
+            .single()
+
+          if (insertError) {
+            console.error(`[v0] Error creating tracked app ${app.name}:`, insertError)
+            throw new Error(`Failed to create tracked app: ${app.name}`)
+          }
+
+          if (!newApp) {
+            throw new Error(`Failed to retrieve app_id for: ${app.name}`)
+          }
+
+          appId = newApp.id
         }
 
-        // Import slots
+        // Import slots using app_id
         for (const slot of app.slots) {
-          await supabase.from("android_usage_slots").upsert(
+          const { error: slotError } = await supabase.from("android_usage_slots").upsert(
             {
               user_id: user.id,
               life_day_id: lifeDayId,
-              app_name: app.name,
+              app_id: appId,
               slot_index: slot.index,
               screen_minutes: slot.screen_minutes,
               opens: slot.opens,
               notifications: slot.notifications,
             },
             {
-              onConflict: "life_day_id,app_name,slot_index",
+              onConflict: "life_day_id,app_id,slot_index",
             },
           )
+
+          if (slotError) {
+            console.error(`[v0] Error importing slot for ${app.name}:`, slotError)
+            throw slotError
+          }
         }
 
-        // Import daily totals
-        await supabase.from("android_daily_totals").upsert(
+        // Import daily totals using app_id
+        const { error: totalsError } = await supabase.from("android_daily_totals").upsert(
           {
             user_id: user.id,
             life_day_id: lifeDayId,
-            app_name: app.name,
+            app_id: appId,
             raw_screen_minutes: app.total_screen_minutes,
             raw_opens: app.total_opens,
             raw_notifications: app.total_notifications,
@@ -169,24 +194,34 @@ export function AndroidUsageImport() {
             adjusted_notifications: app.total_notifications,
           },
           {
-            onConflict: "life_day_id,app_name",
+            onConflict: "life_day_id,app_id",
           },
         )
 
-        // Import data usage if present
+        if (totalsError) {
+          console.error(`[v0] Error importing daily totals for ${app.name}:`, totalsError)
+          throw totalsError
+        }
+
+        // Import data usage if present using app_id
         if (app.data_usage) {
-          await supabase.from("android_data_usage").upsert(
+          const { error: dataError } = await supabase.from("android_data_usage").upsert(
             {
               user_id: user.id,
               life_day_id: lifeDayId,
-              app_name: app.name,
+              app_id: appId,
               wifi_mb: app.data_usage.wifi_mb,
               mobile_mb: app.data_usage.mobile_mb,
             },
             {
-              onConflict: "life_day_id,app_name",
+              onConflict: "life_day_id,app_id",
             },
           )
+
+          if (dataError) {
+            console.error(`[v0] Error importing data usage for ${app.name}:`, dataError)
+            throw dataError
+          }
         }
       }
 

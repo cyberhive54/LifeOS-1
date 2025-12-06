@@ -1,6 +1,6 @@
 import { createClient } from "@/lib/supabase/client"
 
-export type MissingDataType = "sleep" | "brush_morning" | "brush_night"
+export type MissingDataType = "sleep"
 
 export interface MissingDataAlert {
   date: string
@@ -62,31 +62,21 @@ async function checkMissingDataForDate(userId: string, dateStr: string): Promise
   try {
     const { data, error } = await supabase
       .from("life_days")
-      .select("sleep_start, sleep_end, brush_morning_done, brush_night_done")
+      .select("sleep_start, sleep_end")
       .eq("user_id", userId)
       .eq("date", dateStr)
       .single()
 
     if (error || !data) {
-      // No record means all data is missing
-      return ["sleep", "brush_morning", "brush_night"]
+      // No record means sleep data is missing
+      return ["sleep"]
     }
 
     const missing: MissingDataType[] = []
 
-    // Check if sleep is filled
+    // Check if sleep is filled (both start and end required)
     if (!data.sleep_start || !data.sleep_end) {
       missing.push("sleep")
-    }
-
-    // Check if morning brush is filled
-    if (!data.brush_morning_done) {
-      missing.push("brush_morning")
-    }
-
-    // Check if night brush is filled
-    if (!data.brush_night_done) {
-      missing.push("brush_night")
     }
 
     return missing
@@ -119,14 +109,12 @@ export async function checkMissingDataAlert(userId: string): Promise<MissingData
   if (isAfter6AMISt()) {
     const todayMissing = await checkMissingDataForDate(userId, todayDate)
 
-    // Only return today's alert if sleep and/or morning brush is missing
-    const todayAlert = todayMissing.filter((field) => field === "sleep" || field === "brush_morning")
-
-    if (todayAlert.length > 0) {
+    // Return today's alert if sleep is missing
+    if (todayMissing.length > 0) {
       return {
         date: todayDate,
         displayDate: formatDisplayDate(todayDate),
-        missingFields: todayAlert,
+        missingFields: todayMissing,
         type: "today",
       }
     }
@@ -141,34 +129,62 @@ export async function checkMissingDataAlert(userId: string): Promise<MissingData
 export function getModalStatus(dateStr: string): {
   skipped: boolean
   remindAt: number | null
+  skipUntil: number | null
 } {
   try {
     const stored = localStorage.getItem(`missing-data-modal-${dateStr}`)
-    if (!stored) return { skipped: false, remindAt: null }
+    if (!stored) return { skipped: false, remindAt: null, skipUntil: null }
 
     const parsed = JSON.parse(stored)
     const remindAt = parsed.remindAt
+    const skipUntil = parsed.skipUntil
 
-    // If remind time has passed, clear the status
+    // If remind time has passed, clear the remind status
     if (remindAt && Date.now() >= remindAt) {
-      localStorage.removeItem(`missing-data-modal-${dateStr}`)
-      return { skipped: false, remindAt: null }
+      const newStatus = { ...parsed, remindAt: null }
+      if (newStatus.skipUntil) {
+        localStorage.setItem(`missing-data-modal-${dateStr}`, JSON.stringify(newStatus))
+      } else {
+        localStorage.removeItem(`missing-data-modal-${dateStr}`)
+      }
+      return { skipped: parsed.skipped || false, remindAt: null, skipUntil }
+    }
+
+    // If skip cooldown has passed, clear the skip status
+    if (skipUntil && Date.now() >= skipUntil) {
+      const newStatus = { ...parsed, skipped: false, skipUntil: null }
+      if (newStatus.remindAt) {
+        localStorage.setItem(`missing-data-modal-${dateStr}`, JSON.stringify(newStatus))
+      } else {
+        localStorage.removeItem(`missing-data-modal-${dateStr}`)
+      }
+      return { skipped: false, remindAt, skipUntil: null }
     }
 
     return parsed
   } catch {
-    return { skipped: false, remindAt: null }
+    return { skipped: false, remindAt: null, skipUntil: null }
   }
 }
 
 /**
  * Mark modal as skipped or remind later
  */
-export function setModalStatus(dateStr: string, action: "skip" | "remind", remindMinutes?: number): void {
+export function setModalStatus(dateStr: string, action: "skip" | "remind", minutes?: number): void {
   if (action === "skip") {
-    localStorage.setItem(`missing-data-modal-${dateStr}`, JSON.stringify({ skipped: true, remindAt: null }))
-  } else if (action === "remind" && remindMinutes) {
-    const remindAt = Date.now() + remindMinutes * 60 * 1000
-    localStorage.setItem(`missing-data-modal-${dateStr}`, JSON.stringify({ skipped: false, remindAt }))
+    // Skip with cooldown (default 5 minutes if not specified)
+    const skipMinutes = minutes || 5
+    const skipUntil = Date.now() + skipMinutes * 60 * 1000
+    localStorage.setItem(
+      `missing-data-modal-${dateStr}`,
+      JSON.stringify({ skipped: true, skipUntil, remindAt: null })
+    )
+  } else if (action === "remind" && minutes) {
+    const remindAt = Date.now() + minutes * 60 * 1000
+    const currentStatus = getModalStatus(dateStr)
+    localStorage.setItem(
+      `missing-data-modal-${dateStr}`,
+      JSON.stringify({ skipped: currentStatus.skipped || false, remindAt, skipUntil: currentStatus.skipUntil || null })
+    )
   }
 }
