@@ -14,6 +14,8 @@ import {
   Activity,
   Smartphone,
   Edit3,
+  Monitor,
+  Laptop,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import {
@@ -65,9 +67,19 @@ const navItems = [
     icon: Smartphone,
   },
   {
+    name: "PC App Management",
+    href: "/pc-apps",
+    icon: Laptop,
+  },
+  {
     name: "Track Usage",
     href: "/track-usage",
     icon: Edit3,
+  },
+  {
+    name: "Track Usage PC",
+    href: "/track-usage-pc",
+    icon: Monitor,
   },
   {
     name: "Import Data",
