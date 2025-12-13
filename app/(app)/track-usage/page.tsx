@@ -1188,6 +1188,7 @@ export default function TrackUsagePage() {
       {/* Weekly Storage Tracking Section */}
       <WeeklyStorageSection
         selectedDate={selectedDate}
+        allApps={allApps}
         refreshKey={storageRefreshKey}
         onTrackStorage={() => {
           setIsWeeklyStorageModalOpen(true)
@@ -1350,6 +1351,7 @@ export default function TrackUsagePage() {
         open={isWeeklyStorageModalOpen}
         onOpenChange={setIsWeeklyStorageModalOpen}
         selectedDate={selectedDate}
+        allApps={allApps}
         onSaveComplete={() => {
           // Refresh storage section
           setStorageRefreshKey((prev) => prev + 1)
