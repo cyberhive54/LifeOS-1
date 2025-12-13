@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react"
 import { createBrowserClient } from "@/lib/supabase/client"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Loader2 } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Loader2, Wifi } from "lucide-react"
 
 interface DataUsageEntry {
   app_id: string | null
@@ -23,6 +24,7 @@ interface DataUsageSectionProps {
     icon_url: string | null
   }>
   refreshKey?: number
+  onTrackDataUsage?: () => void
 }
 
 // Color coding function
@@ -50,7 +52,7 @@ const formatData = (mb: number): string => {
   return `${mb.toFixed(2)} MB`
 }
 
-export function DataUsageSection({ selectedDate, lifeDayId, allApps, refreshKey = 0 }: DataUsageSectionProps) {
+export function DataUsageSection({ selectedDate, lifeDayId, allApps, refreshKey = 0, onTrackDataUsage }: DataUsageSectionProps) {
   const [dataUsage, setDataUsage] = useState<DataUsageEntry[]>([])
   const [isLoading, setIsLoading] = useState(false)
   const supabase = createBrowserClient()
@@ -117,7 +119,15 @@ export function DataUsageSection({ selectedDate, lifeDayId, allApps, refreshKey 
     return (
       <Card>
         <CardHeader>
-          <CardTitle>Data Usage Summary</CardTitle>
+          <div className="flex items-center justify-between">
+            <CardTitle>Data Usage Tracking</CardTitle>
+            {onTrackDataUsage && (
+              <Button onClick={onTrackDataUsage} variant="outline" size="sm">
+                <Wifi className="mr-2 h-4 w-4" />
+                Track Data Usage
+              </Button>
+            )}
+          </div>
         </CardHeader>
         <CardContent>
           <div className="flex items-center justify-center py-8">
@@ -129,13 +139,40 @@ export function DataUsageSection({ selectedDate, lifeDayId, allApps, refreshKey 
   }
 
   if (dataUsage.length === 0) {
-    return null // Don't show section if no data
+    return (
+      <Card>
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <CardTitle>Data Usage Tracking</CardTitle>
+            {onTrackDataUsage && (
+              <Button onClick={onTrackDataUsage} variant="outline" size="sm">
+                <Wifi className="mr-2 h-4 w-4" />
+                Track Data Usage
+              </Button>
+            )}
+          </div>
+        </CardHeader>
+        <CardContent>
+          <p className="text-sm text-muted-foreground text-center py-4">
+            No data usage tracked for this date. Click "Track Data Usage" to get started.
+          </p>
+        </CardContent>
+      </Card>
+    )
   }
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Data Usage Summary</CardTitle>
+        <div className="flex items-center justify-between">
+          <CardTitle>Data Usage Tracking</CardTitle>
+          {onTrackDataUsage && (
+            <Button onClick={onTrackDataUsage} variant="outline" size="sm">
+              <Wifi className="mr-2 h-4 w-4" />
+              Track Data Usage
+            </Button>
+          )}
+        </div>
       </CardHeader>
       <CardContent className="space-y-6">
         {/* Total Consumption */}

@@ -37,6 +37,10 @@ import {
 import { getTodayDate } from "@/lib/missing-data-checker"
 import { DataUsageModal } from "@/components/track-usage/data-usage-modal"
 import { DataUsageSection } from "@/components/track-usage/data-usage-section"
+import { BatterySection } from "@/components/track-usage/battery-section"
+import { BatteryModal } from "@/components/track-usage/battery-modal"
+import { WeeklyStorageSection } from "@/components/track-usage/weekly-storage-section"
+import { WeeklyStorageModal } from "@/components/track-usage/weekly-storage-modal"
 
 interface App {
   id: string // Database uses 'id' as primary key, not 'app_id'
@@ -99,8 +103,12 @@ export default function TrackUsagePage() {
   const [currentDateBackup, setCurrentDateBackup] = useState<BackupMetadata | null>(null)
   const [hasDataChangedSinceBackup, setHasDataChangedSinceBackup] = useState(false)
   const [isDataUsageModalOpen, setIsDataUsageModalOpen] = useState(false)
+  const [isBatteryModalOpen, setIsBatteryModalOpen] = useState(false)
+  const [isWeeklyStorageModalOpen, setIsWeeklyStorageModalOpen] = useState(false)
   const [currentLifeDayId, setCurrentLifeDayId] = useState<string | null>(null)
   const [dataUsageRefreshKey, setDataUsageRefreshKey] = useState(0)
+  const [batteryRefreshKey, setBatteryRefreshKey] = useState(0)
+  const [storageRefreshKey, setStorageRefreshKey] = useState(0)
   const isRestoringRef = useRef(false)
   const { toast } = useToast()
   const supabase = createBrowserClient()
@@ -1066,79 +1074,124 @@ export default function TrackUsagePage() {
       </Card>
 
       {/* Data Usage Tracking Section */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Data Usage Tracking</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex items-center justify-between">
-            <p className="text-sm text-muted-foreground">
-              Track mobile data and WiFi usage for apps
-            </p>
-            <Button
-              onClick={async () => {
-                // Ensure life_day exists before opening modal
-                if (!currentLifeDayId) {
-                  try {
-                    const {
-                      data: { user },
-                    } = await supabase.auth.getUser()
-                    if (!user) return
-
-                    const { data: dayData } = await supabase
-                      .from("life_days")
-                      .select("id")
-                      .eq("user_id", user.id)
-                      .eq("date", selectedDate)
-                      .maybeSingle()
-
-                    if (dayData) {
-                      setCurrentLifeDayId(dayData.id)
-                    } else {
-                      // Create new day record
-                      const { data: newDay, error: createError } = await supabase
-                        .from("life_days")
-                        .insert([{ user_id: user.id, date: selectedDate, phone_unlocks: 0 }])
-                        .select()
-                        .single()
-
-                      if (createError) {
-                        toast({
-                          title: "Error",
-                          description: "Failed to create day record. Please save usage data first.",
-                          variant: "destructive",
-                        })
-                        return
-                      }
-                      setCurrentLifeDayId(newDay.id)
-                    }
-                  } catch (error) {
-                    console.error("Error ensuring day record:", error)
-                    toast({
-                      title: "Error",
-                      description: "Failed to prepare data usage tracking",
-                      variant: "destructive",
-                    })
-                    return
-                  }
-                }
-                setIsDataUsageModalOpen(true)
-              }}
-              variant="outline"
-            >
-              <Wifi className="mr-2 h-4 w-4" />
-              Track Data Usage
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Data Usage Summary Section */}
       <DataUsageSection
         selectedDate={selectedDate}
         lifeDayId={currentLifeDayId}
         allApps={allApps}
         refreshKey={dataUsageRefreshKey}
+        onTrackDataUsage={async () => {
+          // Ensure life_day exists before opening modal
+          if (!currentLifeDayId) {
+            try {
+              const {
+                data: { user },
+              } = await supabase.auth.getUser()
+              if (!user) return
+
+              const { data: dayData } = await supabase
+                .from("life_days")
+                .select("id")
+                .eq("user_id", user.id)
+                .eq("date", selectedDate)
+                .maybeSingle()
+
+              if (dayData) {
+                setCurrentLifeDayId(dayData.id)
+              } else {
+                // Create new day record
+                const { data: newDay, error: createError } = await supabase
+                  .from("life_days")
+                  .insert([{ user_id: user.id, date: selectedDate, phone_unlocks: 0 }])
+                  .select()
+                  .single()
+
+                if (createError) {
+                  toast({
+                    title: "Error",
+                    description: "Failed to create day record. Please save usage data first.",
+                    variant: "destructive",
+                  })
+                  return
+                }
+                setCurrentLifeDayId(newDay.id)
+              }
+            } catch (error) {
+              console.error("Error ensuring day record:", error)
+              toast({
+                title: "Error",
+                description: "Failed to prepare data usage tracking",
+                variant: "destructive",
+              })
+              return
+            }
+          }
+          setIsDataUsageModalOpen(true)
+        }}
+      />
+
+      {/* Battery Tracking Section */}
+      <BatterySection
+        selectedDate={selectedDate}
+        lifeDayId={currentLifeDayId}
+        allApps={allApps}
+        refreshKey={batteryRefreshKey}
+        onTrackBattery={async () => {
+          // Ensure life_day exists before opening modal
+          if (!currentLifeDayId) {
+            try {
+              const {
+                data: { user },
+              } = await supabase.auth.getUser()
+              if (!user) return
+
+              const { data: dayData } = await supabase
+                .from("life_days")
+                .select("id")
+                .eq("user_id", user.id)
+                .eq("date", selectedDate)
+                .maybeSingle()
+
+              if (dayData) {
+                setCurrentLifeDayId(dayData.id)
+              } else {
+                // Create new day record
+                const { data: newDay, error: createError } = await supabase
+                  .from("life_days")
+                  .insert([{ user_id: user.id, date: selectedDate, phone_unlocks: 0 }])
+                  .select()
+                  .single()
+
+                if (createError) {
+                  toast({
+                    title: "Error",
+                    description: "Failed to create day record. Please save usage data first.",
+                    variant: "destructive",
+                  })
+                  return
+                }
+                setCurrentLifeDayId(newDay.id)
+              }
+            } catch (error) {
+              console.error("Error ensuring day record:", error)
+              toast({
+                title: "Error",
+                description: "Failed to prepare battery tracking",
+                variant: "destructive",
+              })
+              return
+            }
+          }
+          setIsBatteryModalOpen(true)
+        }}
+      />
+
+      {/* Weekly Storage Tracking Section */}
+      <WeeklyStorageSection
+        selectedDate={selectedDate}
+        refreshKey={storageRefreshKey}
+        onTrackStorage={() => {
+          setIsWeeklyStorageModalOpen(true)
+        }}
       />
 
       {/* Action Buttons Row - Between sections, aligned right */}
@@ -1278,6 +1331,28 @@ export default function TrackUsagePage() {
         onSaveComplete={() => {
           // Refresh data usage section
           setDataUsageRefreshKey((prev) => prev + 1)
+        }}
+      />
+
+      <BatteryModal
+        open={isBatteryModalOpen}
+        onOpenChange={setIsBatteryModalOpen}
+        selectedDate={selectedDate}
+        lifeDayId={currentLifeDayId}
+        allApps={allApps}
+        onSaveComplete={() => {
+          // Refresh battery section
+          setBatteryRefreshKey((prev) => prev + 1)
+        }}
+      />
+
+      <WeeklyStorageModal
+        open={isWeeklyStorageModalOpen}
+        onOpenChange={setIsWeeklyStorageModalOpen}
+        selectedDate={selectedDate}
+        onSaveComplete={() => {
+          // Refresh storage section
+          setStorageRefreshKey((prev) => prev + 1)
         }}
       />
 
